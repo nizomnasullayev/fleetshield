@@ -1,23 +1,26 @@
 """Read a CDL (commercial driver's license) from an uploaded photo or PDF.
 
-1. Barcode (preferred). The back of every US/Canadian license has a PDF417 barcode
-   holding the license data in the AAMVA standard format. We decode it locally:
-   free, exact, and the image never leaves the server.
-2. AI (optional fallback). If no barcode is found (e.g. a photo of the front) and
-   ANTHROPIC_API_KEY is set, Claude reads the printed text. Off when no key is set.
+1. Barcode (back of the card). Every US/Canadian license has a PDF417 barcode holding
+   the license data in the AAMVA standard format. Decoded locally: free and exact.
+2. Text recognition (front of the card). Local OCR, guided by the issuing state's
+   license number format (see cdl_ocr.py and cdl_states.py). Free, stays on the server.
+3. AI (optional). If OCR comes up short and ANTHROPIC_API_KEY is set, Claude reads the
+   card. Off when no key is set.
 """
 
 import base64
 import io
 import logging
 import re
+import time
 from datetime import date
 
 import pypdfium2 as pdfium
 import zxingcpp
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 from pydantic import BaseModel
 
+from .cdl_ocr import read_front
 from .config import settings
 from .schemas import CdlScanOut
 
@@ -45,21 +48,64 @@ def _load_images(data: bytes, content_type: str) -> list[Image.Image]:
 
 # ---------- Barcode ----------
 
-def _find_barcode_text(images: list[Image.Image]) -> str | None:
-    for img in images:
-        # Try full size first, then a smaller copy (helps with large, noisy phone photos).
-        candidates = [img]
-        if max(img.size) > 2000:
-            smaller = img.copy()
-            smaller.thumbnail((2000, 2000))
-            candidates.append(smaller)
-        for candidate in candidates:
-            for result in zxingcpp.read_barcodes(candidate, formats=zxingcpp.BarcodeFormat.PDF417):
-                # Use the raw bytes: .text may show line breaks as "<LF>" escapes.
-                text = bytes(result.bytes).decode("latin-1")
-                if "ANSI" in text or "AAMVA" in text or "DAQ" in text:
-                    return text
-    return None
+def _resized(img: Image.Image, longest: int) -> Image.Image:
+    scale = longest / max(img.size)
+    return img.resize((round(img.width * scale), round(img.height * scale)), Image.LANCZOS)
+
+
+def _variants(img: Image.Image):
+    """Versions of one photo to try, cheapest first.
+
+    Real phone photos have glare, blur, low contrast, and a barcode that is either tiny
+    (whole card in a big photo) or huge. Each variant fixes one of those.
+    """
+    yield "original", img
+    gray = ImageOps.autocontrast(img.convert("L"), cutoff=1)
+    yield "gray+contrast", gray
+    longest = max(img.size)
+    for target in (2500, 1800, 1200):  # big photos: shrink so the barcode fits the decoder's search
+        if longest > target * 1.2:
+            yield f"gray@{target}", _resized(gray, target)
+    if longest < 1600:  # small images: enlarge so the thin PDF417 bars are wide enough
+        yield "gray@2x", _resized(gray, longest * 2)
+    yield "sharpened", gray.filter(ImageFilter.UnsharpMask(radius=2, percent=180, threshold=3))
+
+
+_BINARIZERS = (zxingcpp.Binarizer.LocalAverage, zxingcpp.Binarizer.GlobalHistogram)
+
+
+def _find_barcode_text(images: list[Image.Image]) -> tuple[str | None, bool]:
+    """Return (AAMVA text or None, whether a damaged/unreadable PDF417 was seen)."""
+    seen_damaged = False
+    deadline = time.monotonic() + 12  # don't let one bad photo tie up the server
+    for page, img in enumerate(images):
+        for name, variant in _variants(img):
+            for binarizer in _BINARIZERS:
+                if time.monotonic() > deadline:
+                    log.info("CDL scan: gave up after time limit")
+                    return None, seen_damaged
+                results = zxingcpp.read_barcodes(
+                    variant,
+                    formats=zxingcpp.BarcodeFormat.PDF417,
+                    binarizer=binarizer,
+                    try_denoise=True,
+                    return_errors=True,
+                )
+                for result in results:
+                    if result.error:
+                        seen_damaged = True
+                        continue
+                    # Use the raw bytes: .text may show line breaks as "<LF>" escapes.
+                    text = bytes(result.bytes).decode("latin-1")
+                    if "ANSI" in text or "AAMVA" in text or "DAQ" in text:
+                        log.info("CDL scan: barcode read (page %d, %s, %s)", page + 1, name, binarizer.name)
+                        return text, seen_damaged
+                    log.info("CDL scan: found a PDF417 that is not license data (page %d)", page + 1)
+    log.info(
+        "CDL scan: no license barcode in %d image(s), sizes %s, damaged barcode seen: %s",
+        len(images), [im.size for im in images], seen_damaged,
+    )
+    return None, seen_damaged
 
 
 _LINE_RE = re.compile(r"(?:^|DL|ID)(D[A-Z]{2})(.*)$")
@@ -223,22 +269,47 @@ def _read_with_ai(images: list[Image.Image]) -> CdlScanOut | None:
 
 # ---------- Entry point ----------
 
-def scan_cdl(data: bytes, content_type: str) -> CdlScanOut:
+def scan_cdl(data: bytes, content_type: str, state: str | None = None) -> CdlScanOut:
+    """Read a CDL. `state` is the issuing state the user picked (helps read the front)."""
     images = _load_images(data, content_type)
 
-    text = _find_barcode_text(images)
+    # 1. Back side: barcode (exact).
+    text, seen_damaged = _find_barcode_text(images)
     if text:
         result = parse_aamva(text)
         if result.cdl_number or result.last_name:
+            if state and result.cdl_state and result.cdl_state != state:
+                result.warnings.append(
+                    f"The barcode says this license is from {result.cdl_state}, but you chose {state}."
+                )
             return result
 
+    # 2. Front side: local text recognition with the state's rules.
+    ocr = None
+    try:
+        ocr = read_front(images[0], state)
+    except Exception:
+        log.exception("CDL scan: OCR failed")
+    if ocr and ocr.cdl_number and ocr.cdl_expiry:
+        return ocr
+
+    # 3. Optional AI, only when a key is configured and OCR came up short.
     if settings.anthropic_api_key:
         result = _read_with_ai(images)
         if result and (result.cdl_number or result.last_name):
+            if state and not result.cdl_state:
+                result.cdl_state = state
             return result
-        raise CdlReadError("We couldn't read this license. Try a sharper, well-lit photo.")
 
+    if ocr and (ocr.cdl_number or ocr.last_name or ocr.cdl_expiry):
+        return ocr  # partial, with "Couldn't find …" in its warnings
+
+    if seen_damaged:
+        raise CdlReadError(
+            "We found the barcode but couldn't read it. Take the photo again: lay the card flat, "
+            "avoid glare and shadows, and fill most of the photo with the barcode."
+        )
     raise CdlReadError(
-        "No license barcode found. Drop a clear photo or scan of the BACK of the CDL "
-        "(the side with the large barcode)."
+        "We couldn't read this license. Use a sharp, well-lit photo of the whole card, "
+        "taken straight on without glare. The back (with the barcode) gives the best results."
     )

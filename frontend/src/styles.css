@@ -1893,6 +1893,41 @@ a.stat:hover {
   background: var(--danger-light);
 }
 
+/* "Fill from a CDL" panel: state first, then the drop box */
+.cdl-scan {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  background: var(--bg);
+  border-left: 4px solid var(--green);
+}
+
+.cdl-scan-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cdl-scan-step {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--green-dark);
+}
+
+.form .cdl-state {
+  min-width: 220px;
+}
+
+.cdl-scan-hint {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
 /* Result of reading a CDL */
 .scan-note {
   padding: 10px 14px;

@@ -92,7 +92,7 @@ class DriverOut(ORM, DriverIn):
 
 
 class CdlScanOut(BaseModel):
-    source: Literal["barcode", "ai"]
+    source: Literal["barcode", "ocr", "ai"]
     first_name: str | None = None
     last_name: str | None = None
     cdl_number: str | None = None

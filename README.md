@@ -18,10 +18,23 @@ Simple safety & DOT compliance for trucking carriers: drivers, trucks, documents
 
 ### CDL scanning
 
-In the Add/Edit driver window, drop a photo or PDF of a CDL. The name, CDL number, state and expiry date are filled in for you to check before saving. The file can also be saved to the driver's documents.
+In the Add/Edit driver window, **choose the license state**, then drop a photo or PDF of the CDL (front or back). The name, CDL number, state and expiry date are filled in for you to check before saving. The file can also be saved to the driver's documents.
 
-- **Back of the license (recommended):** the PDF417 barcode is decoded on your server (`zxing-cpp`). It's free and exact, and nothing is sent anywhere.
-- **Front of the license (optional):** if `ANTHROPIC_API_KEY` is set in `backend/.env`, photos without a barcode are read by Claude. **This sends the image to Anthropic.** Leave the key empty to keep everything local.
+1. **Back of the license (most accurate):** the PDF417 barcode is decoded on your server (`zxing-cpp`). Free and exact.
+2. **Front of the license:** local text recognition (`rapidocr`) reads the card. It then picks values by their printed labels (`4d DLN`, `4b EXP`, `1`/`2` names…) and by the chosen state's license-number format (`app/cdl_states.py`). It also repairs common OCR mix-ups like `O`/`0`. Free, runs offline, about 3–10 s per photo depending on the CPU. The OCR models (~30 MB) are downloaded on the first start.
+3. **AI (optional):** if `ANTHROPIC_API_KEY` is set in `backend/.env` and step 2 misses fields, Claude reads the card. **This sends the image to Anthropic.** Leave the key empty to keep everything local.
+
+State formats in `app/cdl_states.py` come from public references. Check and adjust them when real cards read wrong.
+
+## Tests
+
+```powershell
+cd backend
+.\.venv\Scripts\pip install -r requirements-dev.txt   # once
+.\.venv\Scripts\python -m pytest tests
+```
+
+All test data (licenses, barcodes) is made up.
 
 ## Run it locally (Windows)
 

@@ -118,6 +118,26 @@ export default function Drivers() {
   );
 }
 
+interface StateOption {
+  code: string;
+  name: string;
+}
+
+// The state list rarely changes: load it once per page visit and share it.
+let statesRequest: Promise<StateOption[]> | null = null;
+const loadStates = () => (statesRequest ??= api<StateOption[]>("/drivers/cdl-states").catch((e) => {
+  statesRequest = null;
+  throw e;
+}));
+
+const LAST_STATE_KEY = "fleetshield_cdl_state";
+
+const SOURCE_LABEL: Record<CdlScan["source"], string> = {
+  barcode: "the license barcode",
+  ocr: "the front of the license",
+  ai: "the license photo (AI)",
+};
+
 /** Form fields a CDL scan can fill, and the scan value for each. */
 const SCAN_FIELDS: [keyof Driver, keyof CdlScan][] = [
   ["first_name", "first_name"],
@@ -137,6 +157,21 @@ function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClo
   const [scanNote, setScanNote] = useState<{ ok: boolean; text: string; warnings?: string[] } | null>(null);
   const [cdlFile, setCdlFile] = useState<File | null>(null);
   const [keepCdl, setKeepCdl] = useState(true);
+  const [states, setStates] = useState<StateOption[]>([]);
+  // Most fleets hire in one state, so remember the last choice.
+  const [scanState, setScanState] = useState(driver?.cdl_state ?? localStorage.getItem(LAST_STATE_KEY) ?? "");
+
+  useEffect(() => {
+    loadStates()
+      .then(setStates)
+      .catch(() => setScanNote({ ok: false, text: "Couldn't load the list of states." }));
+  }, []);
+
+  const chooseState = (code: string) => {
+    setScanState(code);
+    setScanNote(null);
+    if (code) localStorage.setItem(LAST_STATE_KEY, code);
+  };
 
   const scanCdl = async (files: File[]) => {
     const { ok, errors } = checkFiles(files);
@@ -149,13 +184,14 @@ function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClo
     setScanNote(null);
     const form = new FormData();
     form.append("file", file);
+    form.append("state", scanState);
     try {
       const scan = await api<CdlScan>("/drivers/scan-cdl", { method: "POST", form });
-      const filled = fillForm(scan);
+      const filled = fillForm({ ...scan, cdl_state: scan.cdl_state ?? scanState });
       setCdlFile(file);
       setScanNote({
         ok: true,
-        text: `Filled ${filled} field${filled === 1 ? "" : "s"} from the ${scan.source === "barcode" ? "license barcode" : "license photo"}. Please check them before saving.`,
+        text: `Filled ${filled} field${filled === 1 ? "" : "s"} from ${SOURCE_LABEL[scan.source]}. Please check them before saving.`,
         warnings: scan.warnings,
       });
     } catch (err) {
@@ -234,14 +270,34 @@ function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClo
   return (
     <Modal title={driver ? "Edit driver" : "Add driver"} onClose={onClose}>
       <form className="form" onSubmit={submit} ref={formRef}>
-        <DropZone
-          compact
-          busy={scanning}
-          onFiles={scanCdl}
-          icon={<UserIcon size={26} />}
-          title={scanning ? "Reading the license…" : "Drop a CDL here to fill the form"}
-          hint="Best: a photo or scan of the back (with the barcode). Or click to choose a file."
-        />
+        <div className="cdl-scan">
+          <div className="cdl-scan-head">
+            <span className="cdl-scan-step">Fill from a CDL</span>
+            <label className="cdl-state">
+              License state
+              <select value={scanState} onChange={(e) => chooseState(e.target.value)} disabled={scanning}>
+                <option value="">Choose state…</option>
+                {states.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {scanState ? (
+            <DropZone
+              compact
+              busy={scanning}
+              onFiles={scanCdl}
+              icon={<UserIcon size={26} />}
+              title={scanning ? "Reading the license… this can take a few seconds" : "Drop the CDL here (front or back)"}
+              hint="A sharp photo or scan, straight on, no glare. The back (barcode) is the most accurate."
+            />
+          ) : (
+            <p className="cdl-scan-hint">Choose the state on the license, then drop a photo of it to fill the form.</p>
+          )}
+        </div>
         {scanNote && (
           <div className={`scan-note ${scanNote.ok ? "scan-ok" : "scan-error"}`} role="status">
             <p>{scanNote.text}</p>

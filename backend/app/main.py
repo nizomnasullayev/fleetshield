@@ -1,15 +1,19 @@
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import models  # noqa: F401  (registers tables on Base.metadata)
+from . import cdl_ocr, models  # noqa: F401  (models registers tables on Base.metadata)
 from .config import settings
 from .database import Base, engine
 from .routers import auth, dashboard, documents, drivers, trucks
 
 log = logging.getLogger("fleetshield")
+# Show our own INFO logs (e.g. CDL scan results) next to uvicorn's in the terminal.
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s:     %(name)s - %(message)s")
+log.setLevel(logging.INFO)
 
 
 @asynccontextmanager
@@ -18,6 +22,8 @@ async def lifespan(_: FastAPI):
         log.warning("JWT_SECRET is the default value. Set a real secret in backend/.env before going live.")
     # V1: create tables directly. Switch to Alembic migrations once the schema settles.
     Base.metadata.create_all(bind=engine)
+    # Load the OCR models in the background so startup stays fast and the first CDL scan isn't slow.
+    threading.Thread(target=cdl_ocr.warm_up, daemon=True).start()
     yield
 
 

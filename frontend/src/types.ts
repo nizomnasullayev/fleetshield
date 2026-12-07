@@ -32,7 +32,7 @@ export interface Driver {
 }
 
 export interface CdlScan {
-  source: "barcode" | "ai";
+  source: "barcode" | "ocr" | "ai";
   first_name: string | null;
   last_name: string | null;
   cdl_number: string | null;
