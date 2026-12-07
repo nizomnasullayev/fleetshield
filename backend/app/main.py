@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import cdl_ocr, models  # noqa: F401  (models registers tables on Base.metadata)
 from .config import settings
 from .database import Base, engine
-from .routers import auth, dashboard, documents, drivers, trucks
+from .routers import auth, company, dashboard, documents, drivers, fmcsa, trucks
 
 log = logging.getLogger("fleetshield")
 # Show our own INFO logs (e.g. CDL scan results) next to uvicorn's in the terminal.
@@ -42,6 +42,8 @@ app.include_router(drivers.router)
 app.include_router(trucks.router)
 app.include_router(documents.router)
 app.include_router(dashboard.router)
+app.include_router(company.router)
+app.include_router(fmcsa.router)
 
 
 @app.get("/api/health")

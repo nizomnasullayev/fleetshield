@@ -7,6 +7,7 @@ import Documents from "./pages/Documents";
 import Drivers from "./pages/Drivers";
 import Landing from "./pages/Landing";
 import { Login, Register } from "./pages/AuthPages";
+import Safety from "./pages/Safety";
 import Trucks from "./pages/Trucks";
 import { navigate, usePath } from "./router";
 
@@ -15,6 +16,7 @@ const APP_PAGES: Record<string, ComponentType> = {
   "/app/drivers": Drivers,
   "/app/trucks": Trucks,
   "/app/documents": Documents,
+  "/app/safety": Safety,
   "/app/activity": Activity,
 };
 

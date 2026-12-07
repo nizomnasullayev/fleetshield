@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     # Log the text read from each CDL (personal data!) to help tune the reader. Keep off in production.
     cdl_debug: bool = False
 
+    # FMCSA lookups use public open data. A free Socrata app token is optional (higher rate limits).
+    socrata_app_token: str = ""
+    # How long a carrier's FMCSA data is reused before it is downloaded again.
+    fmcsa_cache_hours: int = 12
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

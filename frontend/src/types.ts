@@ -113,3 +113,88 @@ export const DOC_TYPES: Record<string, string> = {
   lease: "Lease",
   other: "Other",
 };
+
+// ---------- FMCSA ----------
+
+export interface FmcsaViolation {
+  code: string;
+  description: string;
+  basic: string;
+  oos: boolean;
+  unit: string | null;
+}
+
+export interface FmcsaInspection {
+  id: string;
+  report_number: string | null;
+  date: string | null;
+  state: string | null;
+  level: string;
+  level_name: string;
+  unit: string | null;
+  vin: string | null;
+  plate: string | null;
+  driver_oos: boolean;
+  vehicle_oos: boolean;
+  hazmat_oos: boolean;
+  violations: FmcsaViolation[];
+}
+
+export interface FmcsaAuthority {
+  docket: string | null;
+  type: string | null;
+  status: string;
+  bipd_on_file: number;
+  bipd_required: number;
+  cargo_on_file: boolean;
+  bond_on_file: boolean;
+}
+
+export interface FmcsaReport {
+  dot_number: string;
+  fetched_at: string;
+  is_mine: boolean;
+  warning: string | null;
+  truck_matches: Record<string, string>;
+  carrier: {
+    legal_name: string | null;
+    dba_name: string | null;
+    status: string;
+    operation: string | null;
+    classification: string | null;
+    street: string | null;
+    city: string | null;
+    state: string | null;
+    zip: string | null;
+    phone: string | null;
+    power_units: number;
+    drivers: number;
+    hazmat: boolean;
+    dockets: string[];
+    mcs150_date: string | null;
+    mcs150_mileage: number | null;
+    mcs150_mileage_year: string | null;
+    mcs150_overdue: boolean;
+    safety_rating: string | null;
+    safety_rating_date: string | null;
+    added: string | null;
+  };
+  authority: FmcsaAuthority[];
+  inspections: {
+    total: number;
+    with_violations: number;
+    driver_checked: number;
+    driver_oos: number;
+    driver_oos_rate: number | null;
+    vehicle_checked: number;
+    vehicle_oos: number;
+    vehicle_oos_rate: number | null;
+    first_date: string | null;
+    last_date: string | null;
+  };
+  violations_total: number;
+  basics: { name: string; violations: number; oos: number }[];
+  top_violations: { code: string; description: string; basic: string; count: number; oos: number }[];
+  recent: FmcsaInspection[];
+  recent_limit: number;
+}

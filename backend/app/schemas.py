@@ -50,6 +50,14 @@ class CompanyOut(ORM):
     mc_number: str | None
 
 
+class CompanyIn(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+    dot_number: str | None = Field(default=None, max_length=20, pattern=r"^\d{1,8}$")
+    mc_number: str | None = Field(default=None, max_length=20)
+
+    _clean = field_validator("dot_number", "mc_number", mode="before")(_blank_to_none)
+
+
 class UserOut(ORM):
     id: int
     email: str

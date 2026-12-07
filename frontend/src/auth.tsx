@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, LOGOUT_EVENT, token } from "./api";
-import type { Me } from "./types";
+import type { Company, Me } from "./types";
 
 interface AuthState {
   me: Me | null;
@@ -8,6 +8,7 @@ interface AuthState {
   login: (email: string, password: string) => Promise<void>;
   register: (data: Record<string, string>) => Promise<void>;
   logout: () => void;
+  setCompany: (company: Company) => void;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -48,7 +49,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(null);
   }, []);
 
-  return <AuthContext.Provider value={{ me, loading, login, register, logout }}>{children}</AuthContext.Provider>;
+  const setCompany = useCallback((company: Company) => {
+    setMe((cur) => (cur ? { ...cur, company } : cur));
+  }, []);
+
+  return (
+    <AuthContext.Provider value={{ me, loading, login, register, logout, setCompany }}>{children}</AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthState {

@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import { useAuth } from "../auth";
 import { Link, navigate } from "../router";
-import { ChartIcon, FileIcon, ListIcon, LogoutIcon, ShieldIcon, TruckIcon, UserIcon } from "./Icons";
+import { ChartIcon, ClipboardIcon, FileIcon, ListIcon, LogoutIcon, ShieldIcon, TruckIcon, UserIcon } from "./Icons";
 
 const NAV = [
   { to: "/app", label: "Dashboard", icon: ChartIcon },
   { to: "/app/drivers", label: "Drivers", icon: UserIcon },
   { to: "/app/trucks", label: "Trucks", icon: TruckIcon },
   { to: "/app/documents", label: "Documents", icon: FileIcon },
+  { to: "/app/safety", label: "Safety (FMCSA)", icon: ClipboardIcon },
   { to: "/app/activity", label: "Activity", icon: ListIcon },
 ];
 

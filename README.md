@@ -13,6 +13,7 @@ Simple safety & DOT compliance for trucking carriers: drivers, trucks, documents
 | Drivers | CDL number/state/expiry, medical card expiry, hire date, active/inactive status. **Drop a CDL to fill the form** (see below) |
 | Trucks | Unit, VIN, make/model/year, plate, registration, annual inspection, insurance |
 | Documents | **Drag & drop** one or many PDF/JPG/PNG files (max 10 MB each) anywhere on the page. Type is detected from the file name. Attach to a driver or truck, optional expiry date |
+| Safety (FMCSA) | Look up any USDOT number: carrier details, MCS-150 date, operating authority and insurance on file, 24 months of roadside inspections, out-of-service rates, violations by BASIC. Inspected VINs are matched to your trucks (see below) |
 | Dashboard | Counts, plus a "Needs attention" list (expired and due within 30 days) |
 | Activity | Every create/update/delete/upload is logged with who and when |
 
@@ -25,6 +26,19 @@ In the Add/Edit driver window, **choose the license state**, then drop a photo o
 3. **AI (optional):** if `ANTHROPIC_API_KEY` is set in `backend/.env` and step 2 misses fields, Claude reads the card. **This sends the image to Anthropic.** Leave the key empty to keep everything local.
 
 State formats in `app/cdl_states.py` come from public references. Check and adjust them when real cards read wrong.
+
+### FMCSA lookup
+
+The Safety page reads FMCSA's public open data from data.transportation.gov (no account or key needed):
+
+| Data | Dataset |
+|---|---|
+| Carrier details (Company Census) | `az4n-8mr2` |
+| Operating authority + insurance | `inys-ebih` |
+| Roadside inspections (SMS, last 24 months) | `rbkj-cgst` |
+| Violations on those inspections | `8mt8-2mdr` |
+
+Results are cached in the `fmcsa_cache` table for `FMCSA_CACHE_HOURS` (12 by default). The SMS inspection files are updated about once a month, so the newest inspections can be missing for a few weeks. Without a token the portal sometimes limits requests (HTTP 429). A free Socrata app token in `SOCRATA_APP_TOKEN` raises that limit.
 
 ## Tests
 
@@ -75,11 +89,12 @@ backend/app/
   main.py          app setup, CORS, routers
   config.py        settings from .env
   database.py      SQLAlchemy engine/session
-  models.py        tables: companies, users, drivers, trucks, documents, audit_logs
+  models.py        tables: companies, users, drivers, trucks, documents, fmcsa_cache, audit_logs
   schemas.py       request/response shapes (Pydantic)
   security.py      password hashing, JWT, current user
   audit.py         activity log helper
-  routers/         auth, drivers, trucks, documents, dashboard (+ activity)
+  fmcsa.py         FMCSA open-data download + safety report
+  routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa
 
 frontend/src/
   main.tsx, App.tsx   entry + routes
@@ -87,13 +102,12 @@ frontend/src/
   api.ts, auth.tsx    API calls and login state
   styles.css          all styles
   components/         layout, modal, icons, expiry badge
-  pages/              Landing, AuthPages, Dashboard, Drivers, Trucks, Documents, Activity
+  pages/              Landing, AuthPages, Dashboard, Drivers, Trucks, Documents, Safety, Activity
 ```
 
 ## Next steps (planned)
 
 1. Alembic migrations (replace auto-create of tables)
-2. FMCSA lookup by DOT number (carrier info, inspections, violations)
-3. Email/SMS reminders for expiring items (background job)
-4. Team members and roles
-5. AI assistant over fleet data
+2. Email/SMS reminders for expiring items (background job)
+3. Team members and roles
+4. AI assistant over fleet data
