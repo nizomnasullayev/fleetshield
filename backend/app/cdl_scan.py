@@ -74,13 +74,19 @@ def _variants(img: Image.Image):
 _BINARIZERS = (zxingcpp.Binarizer.LocalAverage, zxingcpp.Binarizer.GlobalHistogram)
 
 
-def _find_barcode_text(images: list[Image.Image]) -> tuple[str | None, bool]:
-    """Return (AAMVA text or None, whether a damaged/unreadable PDF417 was seen)."""
+def _find_barcode_text(images: list[Image.Image], thorough: bool = True) -> tuple[str | None, bool]:
+    """Return (AAMVA text or None, whether a damaged/unreadable PDF417 was seen).
+
+    thorough=False makes one quick pass (well under a second). It reads clear barcodes and
+    tells us whether there is any barcode at all, so a front photo doesn't pay for all the retries.
+    """
     seen_damaged = False
-    deadline = time.monotonic() + 12  # don't let one bad photo tie up the server
+    started = time.monotonic()
+    deadline = started + 12  # don't let one bad photo tie up the server
     for page, img in enumerate(images):
-        for name, variant in _variants(img):
-            for binarizer in _BINARIZERS:
+        variants = list(_variants(img)) if thorough else [("original", img)]
+        for name, variant in variants:
+            for binarizer in _BINARIZERS if thorough else _BINARIZERS[:1]:
                 if time.monotonic() > deadline:
                     log.info("CDL scan: gave up after time limit")
                     return None, seen_damaged
@@ -88,7 +94,7 @@ def _find_barcode_text(images: list[Image.Image]) -> tuple[str | None, bool]:
                     variant,
                     formats=zxingcpp.BarcodeFormat.PDF417,
                     binarizer=binarizer,
-                    try_denoise=True,
+                    try_denoise=thorough,
                     return_errors=True,
                 )
                 for result in results:
@@ -102,7 +108,8 @@ def _find_barcode_text(images: list[Image.Image]) -> tuple[str | None, bool]:
                         return text, seen_damaged
                     log.info("CDL scan: found a PDF417 that is not license data (page %d)", page + 1)
     log.info(
-        "CDL scan: no license barcode in %d image(s), sizes %s, damaged barcode seen: %s",
+        "CDL scan: no license barcode (%s search, %.1fs) in %d image(s), sizes %s, damaged barcode seen: %s",
+        "full" if thorough else "quick", time.monotonic() - started,
         len(images), [im.size for im in images], seen_damaged,
     )
     return None, seen_damaged
@@ -269,20 +276,28 @@ def _read_with_ai(images: list[Image.Image]) -> CdlScanOut | None:
 
 # ---------- Entry point ----------
 
+def _has_any(r: CdlScanOut) -> bool:
+    return bool(r.cdl_number or r.last_name or r.first_name or r.cdl_expiry)
+
+
 def scan_cdl(data: bytes, content_type: str, state: str | None = None) -> CdlScanOut:
     """Read a CDL. `state` is the issuing state the user picked (helps read the front)."""
     images = _load_images(data, content_type)
 
-    # 1. Back side: barcode (exact).
-    text, seen_damaged = _find_barcode_text(images)
-    if text:
+    def from_barcode(text: str) -> CdlScanOut | None:
         result = parse_aamva(text)
-        if result.cdl_number or result.last_name:
-            if state and result.cdl_state and result.cdl_state != state:
-                result.warnings.append(
-                    f"The barcode says this license is from {result.cdl_state}, but you chose {state}."
-                )
-            return result
+        if not (result.cdl_number or result.last_name):
+            return None
+        if state and result.cdl_state and result.cdl_state != state:
+            result.warnings.append(f"The barcode says this license is from {result.cdl_state}, but you chose {state}.")
+        return result
+
+    # 1. Back side: barcode (exact). Quick look first; the full search only if a barcode is there.
+    text, seen_damaged = _find_barcode_text(images, thorough=False)
+    if not text and seen_damaged:
+        text, seen_damaged = _find_barcode_text(images, thorough=True)
+    if text and (result := from_barcode(text)):
+        return result
 
     # 2. Front side: local text recognition with the state's rules.
     ocr = None
@@ -293,6 +308,12 @@ def scan_cdl(data: bytes, content_type: str, state: str | None = None) -> CdlSca
     if ocr and ocr.cdl_number and ocr.cdl_expiry:
         return ocr
 
+    # OCR found almost nothing: maybe a back photo too hard for the quick barcode look.
+    if not seen_damaged and not (ocr and _has_any(ocr)):
+        text, seen_damaged = _find_barcode_text(images, thorough=True)
+        if text and (result := from_barcode(text)):
+            return result
+
     # 3. Optional AI, only when a key is configured and OCR came up short.
     if settings.anthropic_api_key:
         result = _read_with_ai(images)
@@ -301,7 +322,7 @@ def scan_cdl(data: bytes, content_type: str, state: str | None = None) -> CdlSca
                 result.cdl_state = state
             return result
 
-    if ocr and (ocr.cdl_number or ocr.last_name or ocr.cdl_expiry):
+    if ocr and _has_any(ocr):
         return ocr  # partial, with "Couldn't find …" in its warnings
 
     if seen_damaged:

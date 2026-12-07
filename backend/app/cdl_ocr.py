@@ -8,6 +8,7 @@ We read all text on the card, then pick values by label and by the state's numbe
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass
 from datetime import date
 
@@ -15,6 +16,7 @@ import numpy as np
 from PIL import Image
 
 from .cdl_states import STATE_NAMES, STATES, match_license_number
+from .config import settings
 from .schemas import CdlScanOut
 
 log = logging.getLogger("fleetshield.cdl")
@@ -65,17 +67,57 @@ class Line:
     def height(self) -> float:
         return self.y1 - self.y0
 
+    @property
+    def width(self) -> float:
+        return self.x1 - self.x0
+
+    @property
+    def center_y(self) -> float:
+        return (self.y0 + self.y1) / 2
+
 
 def _ocr_lines(img: Image.Image) -> list[Line]:
     copy = img.copy()
-    copy.thumbnail((1600, 1600))  # enough detail for card text, keeps OCR fast
+    copy.thumbnail((1280, 1280))  # card text stays readable; phone photos can be 12-50 MP
     result = _get_engine()(np.asarray(copy.convert("RGB")))
+    det, cls, rec = (list(result.elapse_list or []) + [0, 0, 0])[:3]
+    log.info("CDL scan: OCR on %dx%d: find text %.1fs, read %d pieces %.1fs",
+             copy.width, copy.height, det, len(result.txts or []), rec + cls)
     lines = []
     for box, text in zip(result.boxes if result.boxes is not None else [], result.txts or []):
         xs, ys = [p[0] for p in box], [p[1] for p in box]
         lines.append(Line(text.strip().upper(), min(xs), min(ys), max(xs), max(ys)))
-    lines.sort(key=lambda l: ((l.y0 + l.y1) / 2 // max(l.height * 0.6, 1), l.x0))  # rows, then left to right
+    lines = _reading_order(lines)
+    if settings.cdl_debug:
+        # Contains personal data: only for troubleshooting on your own machine.
+        log.info("CDL scan (debug): OCR lines %s", [l.text for l in lines])
     return lines
+
+
+def _reading_order(lines: list[Line]) -> list[Line]:
+    """Sort text top to bottom, grouping pieces whose vertical centers are close into one row
+    (read left to right). Uses the typical text height so big and small text group consistently."""
+    if not lines:
+        return lines
+    heights = sorted(l.height for l in lines)
+    tolerance = heights[len(heights) // 2] * 0.5
+    rows: list[list[Line]] = []
+    for line in sorted(lines, key=lambda l: (l.y0 + l.y1) / 2):
+        center = (line.y0 + line.y1) / 2
+        if rows and abs(center - rows[-1][0].center_y) <= tolerance:
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    return [l for row in rows for l in sorted(row, key=lambda l: l.x0)]
+
+
+def _looks_sideways(lines: list[Line]) -> bool:
+    """Text on a straight card runs in wide boxes; on a sideways photo the boxes are tall."""
+    long_lines = [l for l in lines if len(l.text) >= 4]
+    if len(long_lines) < 3:
+        return True  # almost nothing readable: worth trying turned
+    tall = sum(1 for l in long_lines if l.height > l.width)
+    return tall > len(long_lines) / 2
 
 
 # ---------- Picking values ----------
@@ -91,7 +133,15 @@ _OTHER_LABELS_RE = re.compile(r"\b(DD|DOB|EXP|ISS|HGT|WGT|SEX|EYES|HAIR|REST|END
 _STOPWORDS = {
     "DRIVER", "DRIVERS", "LICENSE", "LICENCE", "COMMERCIAL", "USA", "CDL", "CLASS", "DONOR", "VETERAN",
     "REAL", "ID", "NOT", "FOR", "FEDERAL", "IDENTIFICATION", "PURPOSES", "STATE", "OF", "THE", "CARD",
-    "ORGAN", "NONE", "DUPLICATE", "UNDER", "MINOR", "SAMPLE", "OPERATOR", "CHAUFFEUR",
+    "ORGAN", "NONE", "DUPLICATE", "UNDER", "MINOR", "OPERATOR", "CHAUFFEUR",
+    # field labels and their short values
+    "DLN", "DL", "LIC", "NO", "EXP", "ISS", "DOB", "DD", "SEX", "EYES", "EYE", "HAIR", "HGT", "WGT",
+    "END", "ENDORSEMENTS", "REST", "RESTR", "RESTRICTIONS", "RSTR", "AUDIT", "TYPE", "COUNTY", "GENDER",
+    # name suffixes, printed on their own line under the family name
+    "JR", "SR", "II", "III", "IV",
+    # signature captions of state officials, printed near the photo
+    "CHIEF", "ADMINISTRATOR", "COMMISSIONER", "DIRECTOR", "SECRETARY", "REGISTRAR", "SIGNATURE",
+    "BRO", "BLU", "BLK", "GRN", "HAZ", "GRY", "BLN", "RED", "SDY", "WHI", "MUL",
 } | {w for name in STATE_NAMES for w in name.split()}
 
 _FIX_FOR_DATES = str.maketrans({"O": "0", "Q": "0", "I": "1", "L": "1", "S": "5", "B": "8"})
@@ -169,18 +219,74 @@ def _clean_name(value: str) -> str | None:
     return re.sub(r"[A-Z]+", lambda m: m.group(0).capitalize(), value)
 
 
-def _pick_names(lines: list[Line]) -> tuple[str | None, str | None, bool]:
+# The small "1"/"2" field labels are often misread: 1 -> I l | ! ;  2 -> Z
+_LAST_LABEL = r"(?:1|LN|LAST NAME|FAMILY NAME|[IL|!](?=[\s.:]))"
+_FIRST_LABEL = r"(?:2|FN|FIRST NAME|GIVEN NAMES?|Z(?=[\s.:]))"
+_NAME = r"([A-Z][A-Z' \-]+)"
+
+
+def _is_name_line(text: str) -> bool:
+    words = text.split()
+    return (
+        bool(words)
+        and re.fullmatch(r"[A-Z' \-]{2,}", text) is not None
+        and len(words[0]) >= 2  # a middle initial may follow, but a name doesn't start with one
+        and not any(w in _STOPWORDS for w in words)
+    )
+
+
+def _neighbor_name(lines: list[Line], idx: int, prefer_below: bool) -> str | None:
+    """The name printed right above or below line `idx` (same column), skipping lone labels."""
+    def scan(step: int) -> str | None:
+        j = idx + step
+        while 0 <= j < len(lines) and abs(j - idx) <= 2:
+            text = lines[j].text
+            if re.fullmatch(r"[12ILZ|!][\s.:]*", text):  # a lone (maybe misread) label
+                j += step
+                continue
+            same_column = abs(lines[j].x0 - lines[idx].x0) < max(lines[idx].height * 3, 40)
+            return _clean_name(text) if _is_name_line(text) and same_column else None
+        return None
+
+    order = (1, -1) if prefer_below else (-1, 1)
+    for step in order:
+        if name := scan(step):
+            return name
+    return None
+
+
+def _pick_names(lines: list[Line], number: str | None) -> tuple[str | None, str | None, bool]:
     """Return (first, last, labeled). Uses the "1"/"2" (or LN/FN) labels when present."""
     first = last = None
-    for line in lines:
+    first_idx = last_idx = -1
+    for i, line in enumerate(lines):
         t = line.text
-        if last is None and (m := re.match(r"^(?:1|LN|LAST NAME|FAMILY NAME)\b[\s.:]*([A-Z][A-Z' \-]+)$", t) or
-                             re.match(r"^1([A-Z][A-Z' \-]{1,})$", t)):
-            last = _clean_name(m.group(1))
-        elif first is None and (m := re.match(r"^(?:2|FN|FIRST NAME|GIVEN NAMES?)\b[\s.:]*([A-Z][A-Z' \-]+)$", t) or
-                                re.match(r"^2([A-Z][A-Z' \-]{1,})$", t)):
-            given = _clean_name(m.group(1))
-            first = given.split()[0] if given else None
+        nxt = lines[i + 1].text if i + 1 < len(lines) else ""
+        if last is None:
+            m = re.match(rf"^{_LAST_LABEL}[\s.:]*{_NAME}$", t) or re.match(rf"^1{_NAME}$", t)
+            if m:
+                last, last_idx = _clean_name(m.group(1)), i
+            elif re.fullmatch(rf"{_LAST_LABEL}[\s.:]*", t) and _is_name_line(nxt):  # label alone, name next
+                last, last_idx = _clean_name(nxt), i + 1
+            if last:
+                continue
+        if first is None:
+            m = re.match(rf"^{_FIRST_LABEL}[\s.:]*{_NAME}$", t) or re.match(rf"^2{_NAME}$", t)
+            given = None
+            if m:
+                given, first_idx = _clean_name(m.group(1)), i
+            elif re.fullmatch(rf"{_FIRST_LABEL}[\s.:]*", t) and _is_name_line(nxt):
+                given, first_idx = _clean_name(nxt), i + 1
+            if given:
+                first = given.split()[0]
+
+    # Only one label was read: the other name is on the line next to it. Most states print
+    # 1 (family) above 2 (given); some, like Georgia, print 2 above 1. Try the usual side first.
+    if first and not last:
+        last = _neighbor_name(lines, first_idx, prefer_below=False)
+    elif last and not first:
+        given = _neighbor_name(lines, last_idx, prefer_below=True)
+        first = given.split()[0] if given else None
     if first or last:
         return first, last, True
 
@@ -191,6 +297,25 @@ def _pick_names(lines: list[Line]) -> tuple[str | None, str | None, bool]:
             last, given = _clean_name(m.group(1)), _clean_name(m.group(2))
             if last and given:
                 return given.split()[0], last, False
+
+    # No labels read at all: on AAMVA-style cards the family name and given names are the first
+    # two all-letter lines after the license number, in the same text column (not by the photo).
+    start, min_x = 0, None
+    if number:
+        for i, line in enumerate(lines):
+            if number in re.sub(r"[^A-Z0-9]", "", line.text):
+                start = i + 1
+                card_width = max(l.x1 for l in lines) - min(l.x0 for l in lines)
+                min_x = line.x0 - card_width * 0.12
+                break
+    names = [
+        l.text for l in lines[start:]
+        if _is_name_line(l.text) and (min_x is None or l.x0 >= min_x)
+    ][:2]
+    if len(names) == 2:
+        last, given = _clean_name(names[0]), _clean_name(names[1])
+        if last and given:
+            return given.split()[0], last, False
     return None, None, False
 
 
@@ -217,17 +342,17 @@ def _pick_state(lines: list[Line]) -> str | None:
 
 # ---------- Entry point ----------
 
-def _read_once(img: Image.Image, state: str | None) -> CdlScanOut:
+def _read_once(img: Image.Image, state: str | None) -> tuple[CdlScanOut, list[Line]]:
     lines = _ocr_lines(img)
-    log.info("CDL scan: OCR read %d text lines", len(lines))
     card_state = _pick_state(lines)
     use_state = state or card_state
-    first, last, labeled = _pick_names(lines)
+    number = _pick_number(lines, use_state)
+    first, last, labeled = _pick_names(lines, number)
     result = CdlScanOut(
         source="ocr",
         first_name=first,
         last_name=last,
-        cdl_number=_pick_number(lines, use_state),
+        cdl_number=number,
         cdl_state=use_state,
         cdl_expiry=_pick_expiry(lines),
         license_class=_pick_class(lines),
@@ -236,7 +361,7 @@ def _read_once(img: Image.Image, state: str | None) -> CdlScanOut:
         result.warnings.append(f"The card looks like {STATES[card_state].name}, but you chose {STATES[state].name}.")
     if (first or last) and not labeled:
         result.warnings.append("The name was read without field labels. Make sure first and last name aren't swapped.")
-    return result
+    return result, lines
 
 
 def _filled(r: CdlScanOut) -> int:
@@ -244,16 +369,20 @@ def _filled(r: CdlScanOut) -> int:
 
 
 def read_front(img: Image.Image, state: str | None) -> CdlScanOut:
-    """OCR the front of a card. Retries sideways if the photo was taken rotated."""
-    best = _read_once(img, state)
-    # A sideways photo can still yield a few fields, so retry turned whenever something is missing.
-    if _filled(best) < 4:
+    """OCR the front of a card. Retries turned only if the photo looks sideways."""
+    started = time.monotonic()
+    best, lines = _read_once(img, state)
+    passes = 1
+    if _filled(best) < 4 and _looks_sideways(lines):
         for angle in (90, 270):
-            attempt = _read_once(img.rotate(angle, expand=True), state)
+            attempt, _ = _read_once(img.rotate(angle, expand=True), state)
+            passes += 1
             if _filled(attempt) > _filled(best):
                 best = attempt
-            if _filled(best) == 4:
+            if _filled(best) >= 3:  # right way up now
                 break
+    log.info("CDL scan: OCR %d pass(es), %.1fs, found %d of 4 main fields",
+             passes, time.monotonic() - started, _filled(best))
 
     missing = [label for label, value in (
         ("license number", best.cdl_number), ("last name", best.last_name),

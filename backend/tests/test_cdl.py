@@ -138,6 +138,73 @@ def test_front_ocr_rotated_photo():
     assert (r.first_name, r.last_name, r.cdl_number, str(r.cdl_expiry)) == want
 
 
+def _lines(*texts):
+    from app.cdl_ocr import Line
+
+    return [Line(t, 0, i * 40, 300, i * 40 + 30) for i, t in enumerate(texts)]
+
+
+@pytest.mark.parametrize("texts,want", [
+    (("1 DOE", "2 JANE ANN"), ("Jane", "Doe")),
+    (("I DOE", "Z JANE ANN"), ("Jane", "Doe")),                  # tiny labels misread
+    (("1", "DOE", "2", "JANE"), ("Jane", "Doe")),                # label above the value
+    (("LN DOE", "FN JANE"), ("Jane", "Doe")),
+    (("DOE, JANE A",), ("Jane", "Doe")),
+    # only one label read; the other name is the neighboring line
+    (("2 JANE ANN", "DOE", "JR", "8 100 MAIN ST"), ("Jane", "Doe")),     # Georgia order, "1" lost
+    (("JANE ANN", "1 DOE", "JR", "8 100 MAIN ST"), ("Jane", "Doe")),     # Georgia order, "2" lost
+    (("1 DOE", "JANE ANN", "8 100 MAIN ST"), ("Jane", "Doe")),           # usual order, "2" lost
+    (("DOE", "2 JANE ANN", "8 100 MAIN ST"), ("Jane", "Doe")),           # usual order, "1" lost
+    # no labels read: first two name lines after the license number
+    (("NEW JERSEY", "DRIVER LICENSE", "DL J1234 56789 01234", "DOE", "JANE A", "SEX F", "EYES BRO"), ("Jane", "Doe")),
+])
+def test_name_rules(texts, want):
+    from app.cdl_ocr import _pick_names
+
+    first, last, _ = _pick_names(_lines(*texts), "J12345678901234")
+    assert (first, last) == want
+
+
+def test_signature_caption_beside_photo_is_not_a_name():
+    """NJ-style layout: "Chief Administrator" sits left of the DL line, at the same height."""
+    from app.cdl_ocr import Line, _pick_names
+
+    lines = [
+        Line("NEW JERSEY", 30, 10, 300, 50),
+        Line("COMMERCIAL DRIVER LICENSE", 60, 70, 460, 100),
+        Line("DL J1234 56789 01234", 265, 115, 530, 145),
+        Line("CHIEF ADMINISTRATOR", 40, 135, 160, 150),
+        Line("DOB 01-02-1980", 265, 150, 450, 175),
+        Line("EXP 03-05-2030", 450, 180, 650, 205),
+        Line("SAMPLE", 240, 210, 330, 235),
+        Line("TAYLOR J", 240, 240, 340, 265),
+        Line("GENDER M", 240, 360, 330, 380),
+    ]
+    first, last, _ = _pick_names(lines, "J12345678901234")
+    assert (first, last) == ("Taylor", "Sample")
+
+
+def test_label_words_are_not_names():
+    from app.cdl_ocr import _pick_names
+
+    first, last, _ = _pick_names(_lines("DL J1234 56789 01234", "SEX F", "EYES BRO", "ORGAN DONOR"), "J12345678901234")
+    assert (first, last) == (None, None)
+
+
+def test_front_ocr_tiny_labels_new_jersey():
+    img = Image.new("RGB", (1012, 638), (236, 240, 232))
+    d = ImageDraw.Draw(img)
+    d.text((30, 20), "NEW JERSEY", font=_font(40), fill=(20, 60, 140))
+    d.rectangle((40, 110, 300, 440), fill=(150, 160, 175))
+    rows = [("4d DLN", "J6697 66800 03751"), ("1", "SAMPLE"), ("2", "TAYLOR J"), ("4b EXP", "03/05/2030"), ("3 DOB", "07/04/1991")]
+    for i, (label, value) in enumerate(rows):
+        y = 110 + i * 60
+        d.text((330, y + 12), label, font=_font(11, False), fill=(120, 120, 120))  # tiny label
+        d.text((330 + 9 * len(label) + 8, y), value, font=_font(32), fill="black")
+    r = scan_cdl(_to_bytes(img.filter(ImageFilter.GaussianBlur(0.6)), "JPEG", quality=85), "image/jpeg", "NJ")
+    assert (r.first_name, r.last_name, r.cdl_number, str(r.cdl_expiry)) == ("Taylor", "Sample", "J66976680003751", "2030-03-05")
+
+
 def test_scan_endpoint(client, auth):
     png = _to_bytes(_barcode_card(), "PNG")
     res = client.post("/api/drivers/scan-cdl", headers=auth, data={"state": "tx"}, files={"file": ("back.png", png, "image/png")})
