@@ -1,0 +1,244 @@
+"""Read a CDL (commercial driver's license) from an uploaded photo or PDF.
+
+1. Barcode (preferred). The back of every US/Canadian license has a PDF417 barcode
+   holding the license data in the AAMVA standard format. We decode it locally:
+   free, exact, and the image never leaves the server.
+2. AI (optional fallback). If no barcode is found (e.g. a photo of the front) and
+   ANTHROPIC_API_KEY is set, Claude reads the printed text. Off when no key is set.
+"""
+
+import base64
+import io
+import logging
+import re
+from datetime import date
+
+import pypdfium2 as pdfium
+import zxingcpp
+from PIL import Image, ImageOps
+from pydantic import BaseModel
+
+from .config import settings
+from .schemas import CdlScanOut
+
+log = logging.getLogger("fleetshield.cdl")
+
+
+class CdlReadError(Exception):
+    """The file could not be read as a CDL. The message is safe to show to users."""
+
+
+# ---------- Images ----------
+
+def _load_images(data: bytes, content_type: str) -> list[Image.Image]:
+    try:
+        if content_type == "application/pdf":
+            pdf = pdfium.PdfDocument(data)
+            # A scan usually has front and back on page 1 or pages 1-2.
+            return [pdf[i].render(scale=300 / 72).to_pil().convert("RGB") for i in range(min(len(pdf), 2))]
+        img = Image.open(io.BytesIO(data))
+        img = ImageOps.exif_transpose(img)  # respect phone camera rotation
+        return [img.convert("RGB")]
+    except Exception as exc:  # corrupt or unsupported file
+        raise CdlReadError("This file could not be opened as an image or PDF.") from exc
+
+
+# ---------- Barcode ----------
+
+def _find_barcode_text(images: list[Image.Image]) -> str | None:
+    for img in images:
+        # Try full size first, then a smaller copy (helps with large, noisy phone photos).
+        candidates = [img]
+        if max(img.size) > 2000:
+            smaller = img.copy()
+            smaller.thumbnail((2000, 2000))
+            candidates.append(smaller)
+        for candidate in candidates:
+            for result in zxingcpp.read_barcodes(candidate, formats=zxingcpp.BarcodeFormat.PDF417):
+                # Use the raw bytes: .text may show line breaks as "<LF>" escapes.
+                text = bytes(result.bytes).decode("latin-1")
+                if "ANSI" in text or "AAMVA" in text or "DAQ" in text:
+                    return text
+    return None
+
+
+_LINE_RE = re.compile(r"(?:^|DL|ID)(D[A-Z]{2})(.*)$")
+
+
+def _parse_fields(text: str) -> dict[str, str]:
+    """Split AAMVA data into {element_id: value}, e.g. {"DCS": "SMITH"}."""
+    fields: dict[str, str] = {}
+    for segment in re.split(r"[\n\r\x1e]+", text):
+        m = _LINE_RE.search(segment.strip())
+        if m and m.group(1) not in fields:
+            fields[m.group(1)] = m.group(2).strip()
+    return fields
+
+
+def _parse_date(value: str | None, canadian: bool) -> date | None:
+    digits = re.sub(r"\D", "", value or "")
+    if len(digits) != 8:
+        return None
+    # US cards use MMDDCCYY, Canadian cards use CCYYMMDD. Try the expected one first.
+    us = (digits[4:8], digits[0:2], digits[2:4])
+    ca = (digits[0:4], digits[4:6], digits[6:8])
+    for y, m, d in ([ca, us] if canadian else [us, ca]):
+        try:
+            return date(int(y), int(m), int(d))
+        except ValueError:
+            continue
+    return None
+
+
+def _name_case(value: str | None) -> str | None:
+    if not value:
+        return None
+    value = value.strip().strip(",")
+    if not value or value.upper() in {"NONE", "UNAVL", "UNAVAILABLE"}:
+        return None
+    # SMITH -> Smith, O'NEIL -> O'Neil, SMITH-JONES -> Smith-Jones
+    return re.sub(r"[A-Za-z]+", lambda m: m.group(0).capitalize(), value)
+
+
+def parse_aamva(text: str) -> CdlScanOut:
+    f = _parse_fields(text)
+    canadian = f.get("DCG", "").upper() == "CAN"
+
+    last = f.get("DCS") or f.get("DAB")
+    first = f.get("DAC") or f.get("DCT")
+    if first and "," in first:  # older cards: "FIRST,MIDDLE"
+        first = first.split(",")[0]
+    if not (first and last) and f.get("DAA"):  # oldest cards: "LAST,FIRST,MIDDLE"
+        parts = [p for p in re.split(r"[,\s]+", f["DAA"]) if p]
+        if len(parts) >= 2:
+            last, first = last or parts[0], first or parts[1]
+
+    state = (f.get("DAJ") or "").strip().upper()[:2] or None
+    expiry = _parse_date(f.get("DBA"), canadian)
+    license_class = (f.get("DCA") or "").strip().upper() or None
+
+    warnings: list[str] = []
+    if license_class and license_class[0] not in "ABC":
+        warnings.append(f"License class is {license_class}, which is not a commercial (A/B/C) class.")
+
+    return CdlScanOut(
+        source="barcode",
+        first_name=_name_case(first),
+        last_name=_name_case(last),
+        cdl_number=(f.get("DAQ") or "").strip() or None,
+        cdl_state=state,
+        cdl_expiry=expiry,
+        license_class=license_class,
+        warnings=warnings,
+    )
+
+
+# ---------- AI fallback ----------
+
+class _AiCdl(BaseModel):
+    is_drivers_license: bool
+    first_name: str | None
+    last_name: str | None
+    license_number: str | None
+    state: str | None
+    expiry_date: str | None
+    license_class: str | None
+
+
+_AI_PROMPT = """This image should show a US or Canadian driver's license (CDL).
+Read the printed fields and return them.
+- first_name / last_name: the holder's given name and family name, as printed.
+- license_number: the license (DL/CDL) number exactly as printed.
+- state: the issuing state or province as a 2-letter code.
+- expiry_date: the expiration date in YYYY-MM-DD format.
+- license_class: the class letter(s), e.g. A, B or C.
+Use null for any field you cannot read with confidence; do not guess.
+If the image is not a driver's license, set is_drivers_license to false."""
+
+
+def _to_jpeg_b64(img: Image.Image) -> str:
+    copy = img.copy()
+    copy.thumbnail((1600, 1600))  # plenty for reading text, keeps the request small
+    buf = io.BytesIO()
+    copy.save(buf, format="JPEG", quality=88)
+    return base64.standard_b64encode(buf.getvalue()).decode()
+
+
+def _read_with_ai(images: list[Image.Image]) -> CdlScanOut | None:
+    import anthropic
+
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=60.0)
+    content: list[dict] = [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _to_jpeg_b64(img)}}
+        for img in images
+    ]
+    content.append({"type": "text", "text": _AI_PROMPT})
+
+    try:
+        response = client.beta.messages.parse(
+            model=settings.anthropic_model,
+            max_tokens=16000,
+            output_config={"effort": "low"},  # simple extraction; low effort is fast and cheap
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            messages=[{"role": "user", "content": content}],
+            output_format=_AiCdl,
+        )
+    except anthropic.AuthenticationError:
+        log.error("ANTHROPIC_API_KEY was rejected; AI CDL reading is unavailable.")
+        return None
+    except anthropic.RateLimitError:
+        raise CdlReadError("The AI reader is busy right now. Please try again in a minute.")
+    except anthropic.APIStatusError as exc:
+        log.error("Claude API error %s while reading a CDL", exc.status_code)
+        return None
+    except anthropic.APIConnectionError:
+        log.error("Could not reach the Claude API while reading a CDL")
+        return None
+
+    if response.stop_reason == "refusal" or response.parsed_output is None:
+        return None
+    data = response.parsed_output
+    if not data.is_drivers_license:
+        raise CdlReadError("This doesn't look like a driver's license.")
+
+    expiry = None
+    if data.expiry_date:
+        try:
+            expiry = date.fromisoformat(data.expiry_date)
+        except ValueError:
+            expiry = None
+    state = (data.state or "").strip().upper()
+    return CdlScanOut(
+        source="ai",
+        first_name=_name_case(data.first_name),
+        last_name=_name_case(data.last_name),
+        cdl_number=(data.license_number or "").strip() or None,
+        cdl_state=state if len(state) == 2 else None,
+        cdl_expiry=expiry,
+        license_class=(data.license_class or "").strip().upper() or None,
+        warnings=["Read by AI from the printed text. Please double-check every field."],
+    )
+
+
+# ---------- Entry point ----------
+
+def scan_cdl(data: bytes, content_type: str) -> CdlScanOut:
+    images = _load_images(data, content_type)
+
+    text = _find_barcode_text(images)
+    if text:
+        result = parse_aamva(text)
+        if result.cdl_number or result.last_name:
+            return result
+
+    if settings.anthropic_api_key:
+        result = _read_with_ai(images)
+        if result and (result.cdl_number or result.last_name):
+            return result
+        raise CdlReadError("We couldn't read this license. Try a sharper, well-lit photo.")
+
+    raise CdlReadError(
+        "No license barcode found. Drop a clear photo or scan of the BACK of the CDL "
+        "(the side with the large barcode)."
+    )

@@ -1,0 +1,58 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { api, LOGOUT_EVENT, token } from "./api";
+import type { Me } from "./types";
+
+interface AuthState {
+  me: Me | null;
+  loading: boolean;
+  login: (email: string, password: string) => Promise<void>;
+  register: (data: Record<string, string>) => Promise<void>;
+  logout: () => void;
+}
+
+const AuthContext = createContext<AuthState | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [me, setMe] = useState<Me | null>(null);
+  const [loading, setLoading] = useState(Boolean(token.get()));
+
+  useEffect(() => {
+    if (!token.get()) return;
+    api<Me>("/auth/me")
+      .then(setMe)
+      .catch(() => token.clear())
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    const onLogout = () => setMe(null);
+    window.addEventListener(LOGOUT_EVENT, onLogout);
+    return () => window.removeEventListener(LOGOUT_EVENT, onLogout);
+  }, []);
+
+  const finish = (res: Me & { access_token: string }) => {
+    token.set(res.access_token);
+    setMe({ user: res.user, company: res.company });
+  };
+
+  const login = useCallback(async (email: string, password: string) => {
+    finish(await api("/auth/login", { method: "POST", body: { email, password } }));
+  }, []);
+
+  const register = useCallback(async (data: Record<string, string>) => {
+    finish(await api("/auth/register", { method: "POST", body: data }));
+  }, []);
+
+  const logout = useCallback(() => {
+    token.clear();
+    setMe(null);
+  }, []);
+
+  return <AuthContext.Provider value={{ me, loading, login, register, logout }}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthState {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
+  return ctx;
+}

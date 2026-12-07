@@ -1,0 +1,25 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/fleetshield"
+    jwt_secret: str = "change-me"
+    jwt_expire_minutes: int = 60 * 24
+    upload_dir: str = "uploads"
+    cors_origins: str = "http://localhost:5173"
+    alert_window_days: int = 30
+    max_upload_mb: int = 10
+
+    # Optional: lets the CDL scanner read the FRONT of a license with Claude when there is no barcode.
+    # Leave empty to use barcode reading only (nothing is sent outside your server).
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+settings = Settings()

@@ -1,0 +1,183 @@
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class ORM(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+def _blank_to_none(v):
+    if isinstance(v, str):
+        v = v.strip()
+        return v or None
+    return v
+
+
+# ---------- Auth ----------
+
+class RegisterIn(BaseModel):
+    company_name: str = Field(min_length=2, max_length=200)
+    dot_number: str | None = Field(default=None, max_length=20)
+    mc_number: str | None = Field(default=None, max_length=20)
+    full_name: str = Field(min_length=2, max_length=200)
+    email: str = Field(min_length=5, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    password: str = Field(min_length=8, max_length=72)
+
+    _clean = field_validator("dot_number", "mc_number", mode="before")(_blank_to_none)
+
+    @field_validator("email")
+    @classmethod
+    def lower_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+    @field_validator("email")
+    @classmethod
+    def lower_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class CompanyOut(ORM):
+    id: int
+    name: str
+    dot_number: str | None
+    mc_number: str | None
+
+
+class UserOut(ORM):
+    id: int
+    email: str
+    full_name: str
+    role: str
+
+
+class MeOut(BaseModel):
+    user: UserOut
+    company: CompanyOut
+
+
+class TokenOut(MeOut):
+    access_token: str
+
+
+# ---------- Drivers ----------
+
+class DriverIn(BaseModel):
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=255)
+    cdl_number: str | None = Field(default=None, max_length=40)
+    cdl_state: str | None = Field(default=None, max_length=2)
+    cdl_expiry: date | None = None
+    medical_card_expiry: date | None = None
+    hire_date: date | None = None
+    status: Literal["active", "inactive"] = "active"
+
+    _clean = field_validator(
+        "phone", "email", "cdl_number", "cdl_state",
+        "cdl_expiry", "medical_card_expiry", "hire_date", mode="before",
+    )(_blank_to_none)
+
+
+class DriverOut(ORM, DriverIn):
+    id: int
+    created_at: datetime
+
+
+class CdlScanOut(BaseModel):
+    source: Literal["barcode", "ai"]
+    first_name: str | None = None
+    last_name: str | None = None
+    cdl_number: str | None = None
+    cdl_state: str | None = None
+    cdl_expiry: date | None = None
+    license_class: str | None = None
+    warnings: list[str] = []
+
+
+# ---------- Trucks ----------
+
+class TruckIn(BaseModel):
+    unit_number: str = Field(min_length=1, max_length=40)
+    vin: str | None = Field(default=None, max_length=17)
+    make: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=60)
+    year: int | None = Field(default=None, ge=1950, le=2100)
+    plate_number: str | None = Field(default=None, max_length=20)
+    plate_state: str | None = Field(default=None, max_length=2)
+    registration_expiry: date | None = None
+    annual_inspection_due: date | None = None
+    insurance_expiry: date | None = None
+    status: Literal["active", "inactive"] = "active"
+
+    _clean = field_validator(
+        "vin", "make", "model", "year", "plate_number", "plate_state",
+        "registration_expiry", "annual_inspection_due", "insurance_expiry", mode="before",
+    )(_blank_to_none)
+
+
+class TruckOut(ORM, TruckIn):
+    id: int
+    created_at: datetime
+
+
+# ---------- Documents ----------
+
+DOC_TYPES = (
+    "cdl", "medical_card", "mvr", "drug_test", "application",
+    "registration", "insurance", "inspection", "permit", "lease", "other",
+)
+
+
+class DocumentOut(ORM):
+    id: int
+    driver_id: int | None
+    truck_id: int | None
+    doc_type: str
+    title: str
+    expiry_date: date | None
+    original_filename: str
+    content_type: str
+    size_bytes: int
+    uploaded_at: datetime
+
+
+# ---------- Dashboard ----------
+
+class Alert(BaseModel):
+    kind: Literal["driver", "truck", "document"]
+    entity_id: int
+    name: str
+    item: str
+    due_date: date
+    days_left: int
+    status: Literal["expired", "due_soon"]
+
+
+class DashboardOut(BaseModel):
+    drivers: int
+    trucks: int
+    documents: int
+    expired: int
+    due_soon: int
+    window_days: int
+    alerts: list[Alert]
+
+
+# ---------- Audit ----------
+
+class AuditOut(ORM):
+    id: int
+    user_name: str
+    action: str
+    entity_type: str
+    entity_id: int | None
+    detail: str
+    created_at: datetime
