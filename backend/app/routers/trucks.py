@@ -1,14 +1,34 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..audit import log_action
+from ..config import settings
 from ..database import get_db
 from ..models import Document, Truck, User
-from ..schemas import TruckIn, TruckOut
+from ..schemas import RegistrationScanOut, TruckIn, TruckOut
 from ..security import get_current_user
+from ..vehicle_scan import RegistrationReadError, scan_registration
 
 router = APIRouter(prefix="/api/trucks", tags=["trucks"])
+
+SCAN_TYPES = {"application/pdf", "image/jpeg", "image/png"}
+
+
+@router.post("/scan-registration", response_model=RegistrationScanOut)
+async def scan_registration_upload(file: UploadFile = File(...), _: User = Depends(get_current_user)):
+    """Read truck details from a registration or IRP cab card (photo/PDF). Nothing is saved."""
+    if file.content_type not in SCAN_TYPES:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Only PDF, JPG and PNG files are allowed")
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    data = await file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"File is larger than {settings.max_upload_mb} MB")
+    try:
+        return await run_in_threadpool(scan_registration, data, file.content_type)
+    except RegistrationReadError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc))
 
 
 def _get_owned(db: Session, user: User, truck_id: int) -> Truck:

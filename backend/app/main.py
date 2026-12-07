@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import cdl_ocr, models  # noqa: F401  (models registers tables on Base.metadata)
 from .config import settings
 from .database import Base, engine
+from .db_upgrade import add_missing_columns
 from .routers import auth, company, dashboard, documents, drivers, fmcsa, trucks
 
 log = logging.getLogger("fleetshield")
@@ -22,6 +23,7 @@ async def lifespan(_: FastAPI):
         log.warning("JWT_SECRET is the default value. Set a real secret in backend/.env before going live.")
     # V1: create tables directly. Switch to Alembic migrations once the schema settles.
     Base.metadata.create_all(bind=engine)
+    add_missing_columns(engine)
     # Load the OCR models in the background so startup stays fast and the first CDL scan isn't slow.
     threading.Thread(target=cdl_ocr.warm_up, daemon=True).start()
     yield

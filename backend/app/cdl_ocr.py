@@ -76,21 +76,52 @@ class Line:
         return (self.y0 + self.y1) / 2
 
 
-def _ocr_lines(img: Image.Image) -> list[Line]:
+def ocr_until(img: Image.Image, done, max_side: int = 1600, chunk: int = 8, det_side: int = 1280) -> list[Line]:
+    """OCR a page top to bottom in small batches and stop as soon as `done(lines)` says so.
+
+    Finding where text is takes a few seconds; *reading* each piece is the slow part on small
+    CPUs (~0.2 s per piece). Documents like cab cards have the needed fields at the top and a
+    long table below, so most of the table never has to be read.
+    """
+    from rapidocr.utils.process_img import get_rotate_crop_image
+
     copy = img.copy()
-    copy.thumbnail((1280, 1280))  # card text stays readable; phone photos can be 12-50 MP
-    result = _get_engine()(np.asarray(copy.convert("RGB")))
-    det, cls, rec = (list(result.elapse_list or []) + [0, 0, 0])[:3]
-    log.info("CDL scan: OCR on %dx%d: find text %.1fs, read %d pieces %.1fs",
-             copy.width, copy.height, det, len(result.txts or []), rec + cls)
-    lines = []
-    for box, text in zip(result.boxes if result.boxes is not None else [], result.txts or []):
-        xs, ys = [p[0] for p in box], [p[1] for p in box]
-        lines.append(Line(text.strip().upper(), min(xs), min(ys), max(xs), max(ys)))
+    copy.thumbnail((max_side, max_side))
+    arr = np.asarray(copy.convert("RGB"))
+    engine = _get_engine()
+    started = time.monotonic()
+    # Finding text boxes works fine on a smaller copy (faster); reading uses the sharper image.
+    small = copy.copy()
+    small.thumbnail((det_side, det_side))
+    scale = copy.width / small.width
+    det = engine(np.asarray(small.convert("RGB")), use_det=True, use_cls=False, use_rec=False)
+    boxes = [] if det.boxes is None else [np.asarray(b, dtype=np.float32) * scale for b in det.boxes]
+    found_at = time.monotonic()
+    # Read in reading order: rows from the top, left to right inside a row.
+    shells = _reading_order([
+        Line(str(i), min(p[0] for p in b), min(p[1] for p in b), max(p[0] for p in b), max(p[1] for p in b))
+        for i, b in enumerate(boxes)
+    ])
+    min_score = engine.cfg.Global.text_score
+    lines: list[Line] = []
+    read = 0
+    for start in range(0, len(shells), chunk):
+        batch = shells[start:start + chunk]
+        crops = [get_rotate_crop_image(arr, np.array(boxes[int(s.text)], dtype=np.float32)) for s in batch]
+        crops, _ = engine.cls_and_rotate(crops)  # turn upside-down text pieces (cheap)
+        rec = engine.recognize_txt(crops)
+        read += len(batch)
+        for shell, text, score in zip(batch, rec.txts or [], rec.scores or []):
+            if text.strip() and score >= min_score:
+                lines.append(Line(text.strip().upper(), shell.x0, shell.y0, shell.x1, shell.y1))
+        if done(_reading_order(lines)):
+            break
     lines = _reading_order(lines)
+    log.info("OCR on %dx%d: find text %.1fs, read %d of %d pieces %.1fs", copy.width, copy.height,
+             found_at - started, read, len(boxes), time.monotonic() - found_at)
     if settings.cdl_debug:
         # Contains personal data: only for troubleshooting on your own machine.
-        log.info("CDL scan (debug): OCR lines %s", [l.text for l in lines])
+        log.info("OCR (debug): lines %s", [l.text for l in lines])
     return lines
 
 
@@ -332,6 +363,92 @@ def _pick_class(lines: list[Line]) -> str | None:
     return None
 
 
+# "AUSTIN, TX 78701", "123 MAIN ST, AUSTIN, TX 78701-1234" (label "8" = address on AAMVA cards)
+_CITY_STATE_ZIP_RE = re.compile(
+    r"^(?P<head>.*?[A-Z].*?)[\s,.]+(?P<st>[A-Z]{2})[\s,.]*(?P<zip>[0-9OQISB]{5})(?:[\s-]*(?P<plus4>[0-9OQISB]{4}))?$"
+)
+_ADDRESS_LABEL_RE = re.compile(r"^(?:8|ADDRESS|ADDR)[\s.:]+(?=\S)")
+_STREET_RE = re.compile(r"^(?:\d+[A-Z]?|P\.?\s*O\.?\s*BOX)\s+\S")
+_FIX_DIGITS = str.maketrans({"O": "0", "Q": "0", "I": "1", "S": "5", "B": "8"})
+
+
+def _rows(lines: list[Line]) -> list[list[Line]]:
+    """Group pieces (already in reading order) into rows of text printed side by side."""
+    if not lines:
+        return []
+    heights = sorted(l.height for l in lines)
+    tolerance = heights[len(heights) // 2] * 0.5
+    rows: list[list[Line]] = [[lines[0]]]
+    for line in lines[1:]:
+        if abs(line.center_y - rows[-1][0].center_y) <= tolerance:
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    return rows
+
+
+def _row_texts(row: list[Line]) -> list[str]:
+    """OCR often splits one printed line into pieces ("JONESBORO, LA" + "71268-0000"):
+    try each piece, neighbors joined, then the whole row."""
+    texts = [l.text for l in row]
+    texts += [f"{a.text} {b.text}" for a, b in zip(row, row[1:])]
+    texts += [f"{a.text} {b.text} {c.text}" for a, b, c in zip(row, row[1:], row[2:])]
+    if len(row) > 3:
+        texts.append(" ".join(l.text for l in row))
+    return [_ADDRESS_LABEL_RE.sub("", t).strip() for t in texts]
+
+
+def _street_in(row: list[Line]) -> str | None:
+    """A street line ("417 BEECH SPRGS RD"), joining pieces printed right next to each other."""
+    for k, piece in enumerate(row):
+        text = _ADDRESS_LABEL_RE.sub("", piece.text).strip()
+        if not (_STREET_RE.match(text) or (re.fullmatch(r"\d+[A-Z]?", text) and k + 1 < len(row))):
+            continue
+        end = piece
+        for nxt in row[k + 1:]:
+            if nxt.x0 - end.x1 > max(end.height, 1) * 1.5:  # a gap: another column starts
+                break
+            text, end = f"{text} {nxt.text}", nxt
+        if _STREET_RE.match(text):
+            return text
+    return None
+
+
+def _pick_address(lines: list[Line]) -> tuple[str | None, str | None, str | None, str | None]:
+    """Return (street, city, state, zip) from the holder's address lines."""
+    from .cdl_scan import city_case, street_case  # shared formatting
+
+    rows = _rows(lines)
+    for r, row in enumerate(rows):
+        for text in _row_texts(row):
+            m = _CITY_STATE_ZIP_RE.match(text)
+            if m and m.group("st") in STATES:
+                break
+        else:
+            continue
+        zip_code = m.group("zip").translate(_FIX_DIGITS)
+        plus4 = (m.group("plus4") or "").translate(_FIX_DIGITS)
+        if plus4 and plus4 != "0000":  # "-0000" means no ZIP+4
+            zip_code += "-" + plus4
+        head = m.group("head").strip(" ,.")
+        street = city = None
+        if "," in head:  # whole address on one line: "123 MAIN ST, AUSTIN"
+            street, city = (p.strip() for p in head.rsplit(",", 1))
+            if not _STREET_RE.match(street):
+                street, city = None, head.replace(",", " ")
+        elif _STREET_RE.match(head):
+            street = head  # street and city run together without a comma; the city can't be split off
+        else:
+            city = head
+        if street is None:
+            # The street is printed just above the city line.
+            for above in rows[max(0, r - 2):r][::-1]:
+                if street := _street_in(above):
+                    break
+        return street_case(street), city_case(city), m.group("st"), zip_code
+    return None, None, None, None
+
+
 def _pick_state(lines: list[Line]) -> str | None:
     for line in lines[:6]:  # the state name is printed at the top
         for name, code in STATE_NAMES.items():
@@ -342,13 +459,46 @@ def _pick_state(lines: list[Line]) -> str | None:
 
 # ---------- Entry point ----------
 
+def _labeled_expiry(lines: list[Line]) -> bool:
+    """An expiry label with a date on the same line or in the next few pieces (a header row like
+    "LICENSE NO  CLASS  EXPIRATION DATE" has its values as separate pieces below it)."""
+    for i, line in enumerate(lines):
+        if re.search(r"\bEXP|\b4B\b|EXPIRES", line.text):
+            if any(_dates(l.text) for l in lines[i:i + 4]):
+                return True
+    return False
+
+
+def _read_card(img: Image.Image, state: str | None) -> list[Line]:
+    """OCR the card from the top; stop one batch after every field we fill has been found.
+    The bottom of most cards (sex, height, eyes, endorsements, restrictions, DD) is then skipped.
+    The extra batch makes sure the lines just below the names were read before names are picked."""
+    progress = {"extra": None}
+
+    def done(lines: list[Line]) -> bool:
+        if progress["extra"] is not None:
+            return True
+        number = _pick_number(lines, state or _pick_state(lines))
+        first, last, _ = _pick_names(lines, number)
+        if number and first and last and _labeled_expiry(lines) and _pick_address(lines)[2]:
+            progress["extra"] = 0
+        return False
+
+    return ocr_until(img, done, max_side=1280, det_side=1280, chunk=6)
+
+
 def _read_once(img: Image.Image, state: str | None) -> tuple[CdlScanOut, list[Line]]:
-    lines = _ocr_lines(img)
+    lines = _read_card(img, state)
     card_state = _pick_state(lines)
     use_state = state or card_state
     number = _pick_number(lines, use_state)
     first, last, labeled = _pick_names(lines, number)
+    street, city, address_state, zip_code = _pick_address(lines)
     result = CdlScanOut(
+        address_street=street,
+        address_city=city,
+        address_state=address_state,
+        address_zip=zip_code,
         source="ocr",
         first_name=first,
         last_name=last,

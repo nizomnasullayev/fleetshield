@@ -6,7 +6,7 @@ import DropZone, { checkFiles } from "../components/DropZone";
 import Expiry from "../components/Expiry";
 import Modal from "../components/Modal";
 import { SearchIcon, UserIcon } from "../components/Icons";
-import { formatDate, formValues } from "../utils";
+import { fillInputs, formatDate, formValues } from "../utils";
 export default function Drivers() {
     const [drivers, setDrivers] = useState(null);
     const [error, setError] = useState("");
@@ -37,14 +37,6 @@ const SOURCE_LABEL = {
     ocr: "the front of the license",
     ai: "the license photo (AI)",
 };
-/** Form fields a CDL scan can fill, and the scan value for each. */
-const SCAN_FIELDS = [
-    ["first_name", "first_name"],
-    ["last_name", "last_name"],
-    ["cdl_number", "cdl_number"],
-    ["cdl_state", "cdl_state"],
-    ["cdl_expiry", "cdl_expiry"],
-];
 function DriverForm({ driver, onClose, onSaved }) {
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
@@ -82,7 +74,17 @@ function DriverForm({ driver, onClose, onSaved }) {
         form.append("state", scanState);
         try {
             const scan = await api("/drivers/scan-cdl", { method: "POST", form });
-            const filled = fillForm({ ...scan, cdl_state: scan.cdl_state ?? scanState });
+            const filled = fillInputs(formRef.current, {
+                first_name: scan.first_name,
+                last_name: scan.last_name,
+                cdl_number: scan.cdl_number,
+                cdl_state: scan.cdl_state ?? scanState,
+                cdl_expiry: scan.cdl_expiry,
+                address_street: scan.address_street,
+                address_city: scan.address_city,
+                address_state: scan.address_state,
+                address_zip: scan.address_zip,
+            });
             setCdlFile(file);
             setScanNote({
                 ok: true,
@@ -97,29 +99,11 @@ function DriverForm({ driver, onClose, onSaved }) {
             setScanning(false);
         }
     };
-    /** Put scanned values into the inputs and briefly highlight them. Returns how many were filled. */
-    const fillForm = (scan) => {
-        const form = formRef.current;
-        if (!form)
-            return 0;
-        let count = 0;
-        for (const [field, key] of SCAN_FIELDS) {
-            const value = scan[key];
-            const input = form.elements.namedItem(field);
-            if (!input || typeof value !== "string" || !value)
-                continue;
-            input.value = value;
-            input.classList.remove("autofilled");
-            void input.offsetWidth; // restart the highlight animation
-            input.classList.add("autofilled");
-            count++;
-        }
-        return count;
-    };
     const submit = async (e) => {
         e.preventDefault();
         const body = formValues(e.currentTarget);
         body.cdl_state = body.cdl_state.toUpperCase();
+        body.address_state = body.address_state.toUpperCase();
         setBusy(true);
         setError("");
         let saved;
@@ -164,7 +148,7 @@ function DriverForm({ driver, onClose, onSaved }) {
         }
     };
     const v = (k) => driver?.[k] ?? "";
-    return (_jsx(Modal, { title: driver ? "Edit driver" : "Add driver", onClose: onClose, children: _jsxs("form", { className: "form", onSubmit: submit, ref: formRef, children: [_jsxs("div", { className: "cdl-scan", children: [_jsxs("div", { className: "cdl-scan-head", children: [_jsx("span", { className: "cdl-scan-step", children: "Fill from a CDL" }), _jsxs("label", { className: "cdl-state", children: ["License state", _jsxs("select", { value: scanState, onChange: (e) => chooseState(e.target.value), disabled: scanning, children: [_jsx("option", { value: "", children: "Choose state\u2026" }), states.map((s) => (_jsx("option", { value: s.code, children: s.name }, s.code)))] })] })] }), scanState ? (_jsx(DropZone, { compact: true, busy: scanning, onFiles: scanCdl, icon: _jsx(UserIcon, { size: 26 }), title: scanning ? "Reading the license… this can take a few seconds" : "Drop the CDL here (front or back)", hint: "A sharp photo or scan, straight on, no glare. The back (barcode) is the most accurate." })) : (_jsx("p", { className: "cdl-scan-hint", children: "Choose the state on the license, then drop a photo of it to fill the form." }))] }), scanNote && (_jsxs("div", { className: `scan-note ${scanNote.ok ? "scan-ok" : "scan-error"}`, role: "status", children: [_jsx("p", { children: scanNote.text }), scanNote.warnings?.map((w) => (_jsx("p", { className: "scan-warning", children: w }, w))), scanNote.ok && cdlFile && (_jsxs("label", { className: "check", children: [_jsx("input", { type: "checkbox", checked: keepCdl, onChange: (e) => setKeepCdl(e.target.checked) }), "Save this CDL file to the driver's documents"] }))] })), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["First name", _jsx("input", { name: "first_name", defaultValue: v("first_name"), required: true, autoFocus: true })] }), _jsxs("label", { children: ["Last name", _jsx("input", { name: "last_name", defaultValue: v("last_name"), required: true })] })] }), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["Phone", _jsx("input", { name: "phone", type: "tel", defaultValue: v("phone") })] }), _jsxs("label", { children: ["Email", _jsx("input", { name: "email", type: "email", defaultValue: v("email") })] })] }), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["CDL number", _jsx("input", { name: "cdl_number", defaultValue: v("cdl_number") })] }), _jsxs("label", { className: "narrow", children: ["State", _jsx("input", { name: "cdl_state", maxLength: 2, placeholder: "TX", defaultValue: v("cdl_state") })] })] }), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["CDL expires", _jsx("input", { name: "cdl_expiry", type: "date", defaultValue: v("cdl_expiry") })] }), _jsxs("label", { children: ["Medical card expires", _jsx("input", { name: "medical_card_expiry", type: "date", defaultValue: v("medical_card_expiry") })] })] }), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["Hire date", _jsx("input", { name: "hire_date", type: "date", defaultValue: v("hire_date") })] }), _jsxs("label", { children: ["Status", _jsxs("select", { name: "status", defaultValue: driver?.status ?? "active", children: [_jsx("option", { value: "active", children: "Active" }), _jsx("option", { value: "inactive", children: "Inactive" })] })] })] }), error && _jsx("div", { className: "form-error", children: error }), _jsxs("div", { className: "form-actions", children: [driver && (_jsx("button", { type: "button", className: "btn btn-danger-ghost", onClick: remove, disabled: busy, children: "Remove" })), _jsx("span", { className: "spacer" }), _jsx("button", { type: "button", className: "btn btn-ghost", onClick: onClose, children: "Cancel" }), _jsx("button", { className: "btn btn-primary", disabled: busy, children: busy ? "Saving…" : "Save" })] })] }) }));
+    return (_jsx(Modal, { title: driver ? "Edit driver" : "Add driver", onClose: onClose, children: _jsxs("form", { className: "form", onSubmit: submit, ref: formRef, children: [_jsxs("div", { className: "cdl-scan", children: [_jsxs("div", { className: "cdl-scan-head", children: [_jsx("span", { className: "cdl-scan-step", children: "Fill from a CDL" }), _jsxs("label", { className: "cdl-state", children: ["License state", _jsxs("select", { value: scanState, onChange: (e) => chooseState(e.target.value), disabled: scanning, children: [_jsx("option", { value: "", children: "Choose state\u2026" }), states.map((s) => (_jsx("option", { value: s.code, children: s.name }, s.code)))] })] })] }), scanState ? (_jsx(DropZone, { compact: true, busy: scanning, onFiles: scanCdl, icon: _jsx(UserIcon, { size: 26 }), title: scanning ? "Reading the license… this can take a few seconds" : "Drop the CDL here (front or back)", hint: "A sharp photo or scan, straight on, no glare. The back (barcode) is the most accurate." })) : (_jsx("p", { className: "cdl-scan-hint", children: "Choose the state on the license, then drop a photo of it to fill the form." }))] }), scanNote && (_jsxs("div", { className: `scan-note ${scanNote.ok ? "scan-ok" : "scan-error"}`, role: "status", children: [_jsx("p", { children: scanNote.text }), scanNote.warnings?.map((w) => (_jsx("p", { className: "scan-warning", children: w }, w))), scanNote.ok && cdlFile && (_jsxs("label", { className: "check", children: [_jsx("input", { type: "checkbox", checked: keepCdl, onChange: (e) => setKeepCdl(e.target.checked) }), "Save this CDL file to the driver's documents"] }))] })), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["First name", _jsx("input", { name: "first_name", defaultValue: v("first_name"), required: true, autoFocus: true })] }), _jsxs("label", { children: ["Last name", _jsx("input", { name: "last_name", defaultValue: v("last_name"), required: true })] })] }), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["Phone", _jsx("input", { name: "phone", type: "tel", defaultValue: v("phone") })] }), _jsxs("label", { children: ["Email", _jsx("input", { name: "email", type: "email", defaultValue: v("email") })] })] }), _jsxs("fieldset", { className: "form-group", children: [_jsx("legend", { children: "Address" }), _jsxs("label", { children: ["Street", _jsx("input", { name: "address_street", autoComplete: "off", defaultValue: v("address_street") })] }), _jsxs("div", { className: "form-row address-row", children: [_jsxs("label", { children: ["City", _jsx("input", { name: "address_city", autoComplete: "off", defaultValue: v("address_city") })] }), _jsxs("label", { className: "narrow", children: ["State", _jsx("input", { name: "address_state", maxLength: 2, placeholder: "TX", defaultValue: v("address_state") })] }), _jsxs("label", { className: "zip", children: ["ZIP", _jsx("input", { name: "address_zip", maxLength: 10, inputMode: "numeric", defaultValue: v("address_zip") })] })] })] }), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["CDL number", _jsx("input", { name: "cdl_number", defaultValue: v("cdl_number") })] }), _jsxs("label", { className: "narrow", children: ["State", _jsx("input", { name: "cdl_state", maxLength: 2, placeholder: "TX", defaultValue: v("cdl_state") })] })] }), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["CDL expires", _jsx("input", { name: "cdl_expiry", type: "date", defaultValue: v("cdl_expiry") })] }), _jsxs("label", { children: ["Medical card expires", _jsx("input", { name: "medical_card_expiry", type: "date", defaultValue: v("medical_card_expiry") })] })] }), _jsxs("div", { className: "form-row", children: [_jsxs("label", { children: ["Hire date", _jsx("input", { name: "hire_date", type: "date", defaultValue: v("hire_date") })] }), _jsxs("label", { children: ["Status", _jsxs("select", { name: "status", defaultValue: driver?.status ?? "active", children: [_jsx("option", { value: "active", children: "Active" }), _jsx("option", { value: "inactive", children: "Inactive" })] })] })] }), error && _jsx("div", { className: "form-error", children: error }), _jsxs("div", { className: "form-actions", children: [driver && (_jsx("button", { type: "button", className: "btn btn-danger-ghost", onClick: remove, disabled: busy, children: "Remove" })), _jsx("span", { className: "spacer" }), _jsx("button", { type: "button", className: "btn btn-ghost", onClick: onClose, children: "Cancel" }), _jsx("button", { className: "btn btn-primary", disabled: busy, children: busy ? "Saving…" : "Save" })] })] }) }));
 }
 export function Legend() {
     return (_jsxs("div", { className: "legend", children: [_jsx("span", { className: "expiry expiry-ok", children: "OK" }), _jsx("span", { className: "expiry expiry-soon", children: "Due in 30 days" }), _jsx("span", { className: "expiry expiry-expired", children: "Expired" })] }));

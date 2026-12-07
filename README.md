@@ -11,7 +11,7 @@ Simple safety & DOT compliance for trucking carriers: drivers, trucks, documents
 |---|---|
 | Accounts | Sign up creates a company and its owner. Sign in uses a JWT token. Each company only sees its own data. |
 | Drivers | CDL number/state/expiry, medical card expiry, hire date, active/inactive status. **Drop a CDL to fill the form** (see below) |
-| Trucks | Unit, VIN, make/model/year, plate, registration, annual inspection, insurance |
+| Trucks | Unit, VIN, make/model/year, plate, registration, annual inspection, insurance. **Drop a registration or IRP cab card to fill the form** (see below) |
 | Documents | **Drag & drop** one or many PDF/JPG/PNG files (max 10 MB each) anywhere on the page. Type is detected from the file name. Attach to a driver or truck, optional expiry date |
 | Safety (FMCSA) | Look up any USDOT number: carrier details, MCS-150 date, operating authority and insurance on file, 24 months of roadside inspections, out-of-service rates, violations by BASIC. Inspected VINs are matched to your trucks (see below) |
 | Dashboard | Counts, plus a "Needs attention" list (expired and due within 30 days) |
@@ -26,6 +26,19 @@ In the Add/Edit driver window, **choose the license state**, then drop a photo o
 3. **AI (optional):** if `ANTHROPIC_API_KEY` is set in `backend/.env` and step 2 misses fields, Claude reads the card. **This sends the image to Anthropic.** Leave the key empty to keep everything local.
 
 State formats in `app/cdl_states.py` come from public references. Check and adjust them when real cards read wrong.
+
+The driver's address is read too: from the barcode, or from the address lines on the front.
+
+### Registration / cab card scanning
+
+In the Add/Edit truck window, drop a registration or IRP cab card (`app/vehicle_scan.py`). Values are found by their printed labels (PLATE, VIN, YEAR, MAKE, UNIT, EXPIRES…), whether the value is after the label, to its right, or under it.
+
+1. **PDF from the state website:** its text is read directly. Exact and instant.
+2. **VIN barcode,** if there is one on the page.
+3. **Photos and scans:** local text recognition (same engine as the CDL reader).
+4. **VIN check digit:** the 9th character proves the VIN was read right. A single misread character is repaired only when exactly one fix is possible. Otherwise the form says "check this VIN".
+5. **Make, model and year** come from NHTSA's free VIN decoder (only the VIN is sent). Set `VIN_LOOKUP=false` to keep it offline.
+6. **AI (optional),** only if `ANTHROPIC_API_KEY` is set and fields are still missing.
 
 ### FMCSA lookup
 
@@ -94,6 +107,9 @@ backend/app/
   security.py      password hashing, JWT, current user
   audit.py         activity log helper
   fmcsa.py         FMCSA open-data download + safety report
+  cdl_scan.py, cdl_ocr.py, cdl_states.py   CDL reading
+  vehicle_scan.py  registration / cab card reading
+  db_upgrade.py    adds new columns to existing tables (until Alembic)
   routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa
 
 frontend/src/

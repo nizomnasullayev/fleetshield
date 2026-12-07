@@ -23,6 +23,10 @@ export interface Driver {
   last_name: string;
   phone: string | null;
   email: string | null;
+  address_street: string | null;
+  address_city: string | null;
+  address_state: string | null;
+  address_zip: string | null;
   cdl_number: string | null;
   cdl_state: string | null;
   cdl_expiry: string | null;
@@ -39,6 +43,10 @@ export interface CdlScan {
   cdl_state: string | null;
   cdl_expiry: string | null;
   license_class: string | null;
+  address_street: string | null;
+  address_city: string | null;
+  address_state: string | null;
+  address_zip: string | null;
   warnings: string[];
 }
 
@@ -55,6 +63,20 @@ export interface Truck {
   annual_inspection_due: string | null;
   insurance_expiry: string | null;
   status: "active" | "inactive";
+}
+
+export interface RegistrationScan {
+  source: "barcode" | "ocr" | "ai";
+  unit_number: string | null;
+  vin: string | null;
+  vin_valid: boolean;
+  year: number | null;
+  make: string | null;
+  model: string | null;
+  plate_number: string | null;
+  plate_state: string | null;
+  registration_expiry: string | null;
+  warnings: string[];
 }
 
 export interface DocumentItem {

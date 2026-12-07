@@ -153,6 +153,30 @@ def _name_case(value: str | None) -> str | None:
     return re.sub(r"[A-Za-z]+", lambda m: m.group(0).capitalize(), value)
 
 
+def clean_zip(value: str | None) -> str | None:
+    """"787010000  " -> "78701", "787011234" -> "78701-1234", Canadian "K1A0B1" stays."""
+    value = re.sub(r"[\s-]", "", (value or "").upper())
+    if re.fullmatch(r"\d{9}", value):
+        return value[:5] if value[5:] == "0000" else f"{value[:5]}-{value[5:]}"
+    if re.fullmatch(r"\d{5}", value) or re.fullmatch(r"[A-Z]\d[A-Z]\d[A-Z]\d", value):
+        return value
+    return None
+
+
+def street_case(value: str | None) -> str | None:
+    """"123 MAIN ST APT 4B" -> "123 Main St Apt 4B" (unit letters stay as printed)."""
+    value = re.sub(r"\s+", " ", (value or "").strip(" ,"))
+    if not value or value.upper() in {"NONE", "UNAVL"}:
+        return None
+    value = re.sub(r"(?<![A-Za-z0-9])[A-Za-z]{2,}(?![A-Za-z0-9])", lambda m: m.group(0).capitalize(), value)
+    return re.sub(r"^P\.?\s*O\.?\s*Box", "PO Box", value, flags=re.I)
+
+
+def city_case(value: str | None) -> str | None:
+    value = re.sub(r"\s+", " ", (value or "").strip(" ,"))
+    return _name_case(value) if value else None
+
+
 def parse_aamva(text: str) -> CdlScanOut:
     f = _parse_fields(text)
     canadian = f.get("DCG", "").upper() == "CAN"
@@ -174,6 +198,8 @@ def parse_aamva(text: str) -> CdlScanOut:
     if license_class and license_class[0] not in "ABC":
         warnings.append(f"License class is {license_class}, which is not a commercial (A/B/C) class.")
 
+    street = " ".join(x for x in (f.get("DAG"), f.get("DAH")) if x and x.strip().upper() not in {"NONE", "UNAVL"})
+
     return CdlScanOut(
         source="barcode",
         first_name=_name_case(first),
@@ -182,6 +208,10 @@ def parse_aamva(text: str) -> CdlScanOut:
         cdl_state=state,
         cdl_expiry=expiry,
         license_class=license_class,
+        address_street=street_case(street),
+        address_city=city_case(f.get("DAI")),
+        address_state=state,
+        address_zip=clean_zip(f.get("DAK")),
         warnings=warnings,
     )
 
@@ -196,6 +226,10 @@ class _AiCdl(BaseModel):
     state: str | None
     expiry_date: str | None
     license_class: str | None
+    address_street: str | None
+    address_city: str | None
+    address_state: str | None
+    address_zip: str | None
 
 
 _AI_PROMPT = """This image should show a US or Canadian driver's license (CDL).
@@ -205,6 +239,7 @@ Read the printed fields and return them.
 - state: the issuing state or province as a 2-letter code.
 - expiry_date: the expiration date in YYYY-MM-DD format.
 - license_class: the class letter(s), e.g. A, B or C.
+- address_street / address_city / address_state (2-letter code) / address_zip: the holder's address.
 Use null for any field you cannot read with confidence; do not guess.
 If the image is not a driver's license, set is_drivers_license to false."""
 
@@ -262,6 +297,7 @@ def _read_with_ai(images: list[Image.Image]) -> CdlScanOut | None:
         except ValueError:
             expiry = None
     state = (data.state or "").strip().upper()
+    address_state = (data.address_state or "").strip().upper()
     return CdlScanOut(
         source="ai",
         first_name=_name_case(data.first_name),
@@ -270,6 +306,10 @@ def _read_with_ai(images: list[Image.Image]) -> CdlScanOut | None:
         cdl_state=state if len(state) == 2 else None,
         cdl_expiry=expiry,
         license_class=(data.license_class or "").strip().upper() or None,
+        address_street=street_case(data.address_street),
+        address_city=city_case(data.address_city),
+        address_state=address_state if len(address_state) == 2 else None,
+        address_zip=clean_zip(data.address_zip),
         warnings=["Read by AI from the printed text. Please double-check every field."],
     )
 

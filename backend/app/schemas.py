@@ -81,6 +81,10 @@ class DriverIn(BaseModel):
     last_name: str = Field(min_length=1, max_length=100)
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=255)
+    address_street: str | None = Field(default=None, max_length=200)
+    address_city: str | None = Field(default=None, max_length=100)
+    address_state: str | None = Field(default=None, max_length=2)
+    address_zip: str | None = Field(default=None, max_length=10)
     cdl_number: str | None = Field(default=None, max_length=40)
     cdl_state: str | None = Field(default=None, max_length=2)
     cdl_expiry: date | None = None
@@ -89,9 +93,14 @@ class DriverIn(BaseModel):
     status: Literal["active", "inactive"] = "active"
 
     _clean = field_validator(
-        "phone", "email", "cdl_number", "cdl_state",
-        "cdl_expiry", "medical_card_expiry", "hire_date", mode="before",
+        "phone", "email", "address_street", "address_city", "address_state", "address_zip",
+        "cdl_number", "cdl_state", "cdl_expiry", "medical_card_expiry", "hire_date", mode="before",
     )(_blank_to_none)
+
+    @field_validator("address_state", "cdl_state")
+    @classmethod
+    def upper_state(cls, v: str | None) -> str | None:
+        return v.upper() if v else v
 
 
 class DriverOut(ORM, DriverIn):
@@ -107,6 +116,10 @@ class CdlScanOut(BaseModel):
     cdl_state: str | None = None
     cdl_expiry: date | None = None
     license_class: str | None = None
+    address_street: str | None = None
+    address_city: str | None = None
+    address_state: str | None = None
+    address_zip: str | None = None
     warnings: list[str] = []
 
 
@@ -134,6 +147,20 @@ class TruckIn(BaseModel):
 class TruckOut(ORM, TruckIn):
     id: int
     created_at: datetime
+
+
+class RegistrationScanOut(BaseModel):
+    source: Literal["barcode", "ocr", "ai"]
+    unit_number: str | None = None
+    vin: str | None = None
+    vin_valid: bool = False  # the VIN's check digit is right, so it was read correctly
+    year: int | None = None
+    make: str | None = None
+    model: str | None = None
+    plate_number: str | None = None
+    plate_state: str | None = None
+    registration_expiry: date | None = None
+    warnings: list[str] = []
 
 
 # ---------- Documents ----------

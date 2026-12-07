@@ -6,7 +6,7 @@ import Expiry from "../components/Expiry";
 import Modal from "../components/Modal";
 import { SearchIcon, UserIcon } from "../components/Icons";
 import type { CdlScan, Driver } from "../types";
-import { formatDate, formValues } from "../utils";
+import { fillInputs, formatDate, formValues } from "../utils";
 
 export default function Drivers() {
   const [drivers, setDrivers] = useState<Driver[] | null>(null);
@@ -138,15 +138,6 @@ const SOURCE_LABEL: Record<CdlScan["source"], string> = {
   ai: "the license photo (AI)",
 };
 
-/** Form fields a CDL scan can fill, and the scan value for each. */
-const SCAN_FIELDS: [keyof Driver, keyof CdlScan][] = [
-  ["first_name", "first_name"],
-  ["last_name", "last_name"],
-  ["cdl_number", "cdl_number"],
-  ["cdl_state", "cdl_state"],
-  ["cdl_expiry", "cdl_expiry"],
-];
-
 function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClose: () => void; onSaved: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -187,7 +178,17 @@ function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClo
     form.append("state", scanState);
     try {
       const scan = await api<CdlScan>("/drivers/scan-cdl", { method: "POST", form });
-      const filled = fillForm({ ...scan, cdl_state: scan.cdl_state ?? scanState });
+      const filled = fillInputs(formRef.current, {
+        first_name: scan.first_name,
+        last_name: scan.last_name,
+        cdl_number: scan.cdl_number,
+        cdl_state: scan.cdl_state ?? scanState,
+        cdl_expiry: scan.cdl_expiry,
+        address_street: scan.address_street,
+        address_city: scan.address_city,
+        address_state: scan.address_state,
+        address_zip: scan.address_zip,
+      });
       setCdlFile(file);
       setScanNote({
         ok: true,
@@ -201,28 +202,11 @@ function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClo
     }
   };
 
-  /** Put scanned values into the inputs and briefly highlight them. Returns how many were filled. */
-  const fillForm = (scan: CdlScan): number => {
-    const form = formRef.current;
-    if (!form) return 0;
-    let count = 0;
-    for (const [field, key] of SCAN_FIELDS) {
-      const value = scan[key];
-      const input = form.elements.namedItem(field) as HTMLInputElement | null;
-      if (!input || typeof value !== "string" || !value) continue;
-      input.value = value;
-      input.classList.remove("autofilled");
-      void input.offsetWidth; // restart the highlight animation
-      input.classList.add("autofilled");
-      count++;
-    }
-    return count;
-  };
-
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const body = formValues(e.currentTarget);
     body.cdl_state = body.cdl_state.toUpperCase();
+    body.address_state = body.address_state.toUpperCase();
     setBusy(true);
     setError("");
     let saved: Driver;
@@ -334,6 +318,27 @@ function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClo
             <input name="email" type="email" defaultValue={v("email")} />
           </label>
         </div>
+        <fieldset className="form-group">
+          <legend>Address</legend>
+          <label>
+            Street
+            <input name="address_street" autoComplete="off" defaultValue={v("address_street")} />
+          </label>
+          <div className="form-row address-row">
+            <label>
+              City
+              <input name="address_city" autoComplete="off" defaultValue={v("address_city")} />
+            </label>
+            <label className="narrow">
+              State
+              <input name="address_state" maxLength={2} placeholder="TX" defaultValue={v("address_state")} />
+            </label>
+            <label className="zip">
+              ZIP
+              <input name="address_zip" maxLength={10} inputMode="numeric" defaultValue={v("address_zip")} />
+            </label>
+          </div>
+        </fieldset>
         <div className="form-row">
           <label>
             CDL number

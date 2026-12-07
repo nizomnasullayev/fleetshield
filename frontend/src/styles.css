@@ -1026,6 +1026,53 @@ input[type="file"] {
   grid-template-columns: 1fr 110px;
 }
 
+.form-row.address-row {
+  grid-template-columns: 1fr 80px 120px;
+}
+
+/* A titled group of fields, e.g. the driver's address */
+.form-group {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--line);
+}
+
+.form-group::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 32px;
+  height: 2px;
+  background: var(--green);
+}
+
+.form-group legend {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.vin-note {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.vin-note.ok {
+  color: var(--green-dark);
+}
+
+.vin-note.bad {
+  color: #b86f00;
+}
+
 .form-error {
   padding: 10px 14px;
   margin-bottom: 12px;

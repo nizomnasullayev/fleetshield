@@ -214,3 +214,61 @@ def test_scan_endpoint(client, auth):
     states = client.get("/api/drivers/cdl-states", headers=auth).json()
     assert len(states) == 51 and {"code": "TX", "name": "Texas"} in states
     assert client.post("/api/drivers/scan-cdl", files={"file": ("back.png", png, "image/png")}).status_code == 401
+
+
+# ---------- Address ----------
+
+def test_barcode_address():
+    r = parse_aamva(AAMVA.replace("DAG123 MAIN ST\n", "DAG123 MAIN ST\nDAHAPT 4B\n"))
+    assert (r.address_street, r.address_city, r.address_state, r.address_zip) == ("123 Main St Apt 4B", "Austin", "TX", "78701")
+
+
+def test_front_ocr_address():
+    title, fields, _ = FRONTS["TX"]  # address printed on one line: "123 MAIN ST, AUSTIN, TX 78701"
+    r = scan_cdl(_to_bytes(_front(title, fields), "JPEG", quality=85), "image/jpeg", "TX")
+    assert (r.address_street, r.address_city, r.address_state, r.address_zip) == ("123 Main St", "Austin", "TX", "78701")
+
+
+@pytest.mark.parametrize("texts,want", [
+    (("1 DOE", "2 JANE", "8 4500 N OAK AVE APT 2", "SAINT LOUIS MO 63I01-1234"),
+     ("4500 N Oak Ave Apt 2", "Saint Louis", "MO", "63101-1234")),   # 2 lines, OCR read 1 as I
+    (("PO BOX 12", "TRENTON, NJ 08601"), ("PO Box 12", "Trenton", "NJ", "08601")),
+    (("JONESBORO,LA71268-0000",), (None, "Jonesboro", "LA", "71268")),         # no spaces, "-0000" dropped
+    (("DOB 01/02/1985", "EXP 01/02/2030"), (None, None, None, None)),
+])
+def test_address_lines(texts, want):
+    from app.cdl_ocr import _pick_address
+
+    assert _pick_address(_lines(*texts)) == want
+
+
+def test_driver_address_saved(client, auth):
+    body = {"first_name": "Jane", "last_name": "Doe", "address_street": "123 Main St", "address_city": "Austin",
+            "address_state": "tx", "address_zip": "78701"}
+    res = client.post("/api/drivers", headers=auth, json=body)
+    assert res.status_code == 201, res.text
+    assert (res.json()["address_state"], res.json()["address_zip"]) == ("TX", "78701")
+
+
+def test_old_database_gets_new_columns(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.db_upgrade import add_missing_columns
+
+    engine = create_engine(f"sqlite:///{tmp_path}/old.db")
+    with engine.begin() as conn:  # a drivers table from before the address fields existed
+        conn.execute(text("CREATE TABLE drivers (id INTEGER PRIMARY KEY, company_id INTEGER, first_name TEXT, "
+                          "last_name TEXT, status TEXT, created_at TIMESTAMP)"))
+    add_missing_columns(engine)
+    columns = {c["name"] for c in inspect(engine).get_columns("drivers")}
+    assert {"address_street", "address_city", "address_state", "address_zip", "cdl_number"} <= columns
+
+
+def test_address_split_into_pieces():
+    """OCR returns one printed line as several pieces on the same row (Louisiana card)."""
+    from app.cdl_ocr import Line, _pick_address
+
+    rows = [[("HARRIS", 300, 340)], [("417 BEECH", 300, 440), ("SPRGS RD", 450, 570)],
+            [("JONESBORO, LA", 300, 500), ("71268-0000", 510, 650)]]
+    lines = [Line(t, x0, i * 40, x1, i * 40 + 30) for i, row in enumerate(rows) for t, x0, x1 in row]
+    assert _pick_address(lines) == ("417 Beech Sprgs Rd", "Jonesboro", "LA", "71268")

@@ -57,3 +57,22 @@ export function formValues(form: HTMLFormElement): Record<string, string> {
   });
   return out;
 }
+
+/**
+ * Put scanned values into a form's inputs (by name) and briefly highlight them.
+ * Empty values are skipped so nothing the user typed is erased. Returns how many were filled.
+ */
+export function fillInputs(form: HTMLFormElement | null, values: Record<string, string | number | null | undefined>): number {
+  if (!form) return 0;
+  let count = 0;
+  for (const [name, value] of Object.entries(values)) {
+    const input = form.elements.namedItem(name) as HTMLInputElement | null;
+    if (!input || value === null || value === undefined || value === "") continue;
+    input.value = String(value);
+    input.classList.remove("autofilled");
+    void input.offsetWidth; // restart the highlight animation
+    input.classList.add("autofilled");
+    count++;
+  }
+  return count;
+}
