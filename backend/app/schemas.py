@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from typing import Literal
 
@@ -204,6 +205,61 @@ class DashboardOut(BaseModel):
     due_soon: int
     window_days: int
     alerts: list[Alert]
+
+
+# ---------- Reminders ----------
+
+_EMAIL_RE = r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$"
+
+
+class ReminderSettings(BaseModel):
+    enabled: bool = True
+    emails: list[str] = Field(default_factory=list, max_length=10)
+    days: list[int] = Field(default_factory=lambda: [30, 14, 7, 1], min_length=1, max_length=6)
+
+    @field_validator("emails")
+    @classmethod
+    def check_emails(cls, v: list[str]) -> list[str]:
+        out = []
+        for e in v:
+            e = e.strip().lower()
+            if not e:
+                continue
+            if not re.match(_EMAIL_RE, e):
+                raise ValueError(f"Not an email address: {e}")
+            if e not in out:
+                out.append(e)
+        return out
+
+    @field_validator("days")
+    @classmethod
+    def check_days(cls, v: list[int]) -> list[int]:
+        if any(d < 1 or d > 120 for d in v):
+            raise ValueError("Days must be between 1 and 120")
+        return sorted(set(v), reverse=True)
+
+
+class ReminderItem(Alert):
+    step: str
+    step_label: str
+
+
+class ReminderStatusOut(BaseModel):
+    settings: ReminderSettings
+    default_emails: list[str]  # used when no emails are set: the company's owners
+    email_configured: bool
+    send_hour: int
+    pending: list[ReminderItem]  # what the next email will include
+
+
+class ReminderRunOut(ORM):
+    id: int
+    trigger: str
+    status: str
+    items: int
+    recipients: str
+    detail: str
+    created_at: datetime
 
 
 # ---------- Audit ----------

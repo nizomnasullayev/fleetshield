@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -17,6 +17,11 @@ class Company(Base):
     name: Mapped[str] = mapped_column(String(200))
     dot_number: Mapped[str | None] = mapped_column(String(20))
     mc_number: Mapped[str | None] = mapped_column(String(20))
+    # Email reminders (None = default: on, sent to the owner, 30/14/7/1 days before)
+    reminders_enabled: Mapped[bool | None] = mapped_column(Boolean)
+    reminder_emails: Mapped[str | None] = mapped_column(Text)  # comma-separated
+    reminder_days: Mapped[str | None] = mapped_column(String(50))  # e.g. "30,14,7,1"
+    reminders_last_run: Mapped[date | None] = mapped_column(Date)  # day the daily email last went out
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -98,6 +103,38 @@ class FmcsaCache(Base):
     dot_number: Mapped[str] = mapped_column(String(10), primary_key=True)
     data: Mapped[dict] = mapped_column(JSON)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ReminderSent(Base):
+    """One reminder step already emailed for one item, so it is never sent twice.
+    The step is e.g. "before-30", "today" or "overdue-2" (third week after expiry)."""
+
+    __tablename__ = "reminders_sent"
+    __table_args__ = (UniqueConstraint("company_id", "kind", "entity_id", "item", "due_date", "step"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    entity_id: Mapped[int] = mapped_column(Integer)
+    item: Mapped[str] = mapped_column(String(60))
+    due_date: Mapped[date] = mapped_column(Date)
+    step: Mapped[str] = mapped_column(String(20))
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ReminderRun(Base):
+    """One reminder email (or attempt), for the history list."""
+
+    __tablename__ = "reminder_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id", ondelete="CASCADE"), index=True)
+    trigger: Mapped[str] = mapped_column(String(20))  # daily, manual, test
+    status: Mapped[str] = mapped_column(String(20))  # sent, failed, nothing_due
+    items: Mapped[int] = mapped_column(Integer, default=0)
+    recipients: Mapped[str] = mapped_column(Text, default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
 class AuditLog(Base):

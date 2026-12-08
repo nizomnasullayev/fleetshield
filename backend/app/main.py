@@ -9,7 +9,8 @@ from . import cdl_ocr, models  # noqa: F401  (models registers tables on Base.me
 from .config import settings
 from .database import Base, engine
 from .db_upgrade import add_missing_columns
-from .routers import auth, company, dashboard, documents, drivers, fmcsa, trucks
+from .routers import auth, company, dashboard, documents, drivers, fmcsa, reminders, trucks
+from .reminders import start_scheduler, stop_scheduler
 
 log = logging.getLogger("fleetshield")
 # Show our own INFO logs (e.g. CDL scan results) next to uvicorn's in the terminal.
@@ -26,7 +27,11 @@ async def lifespan(_: FastAPI):
     add_missing_columns(engine)
     # Load the OCR models in the background so startup stays fast and the first CDL scan isn't slow.
     threading.Thread(target=cdl_ocr.warm_up, daemon=True).start()
+    # Daily email reminders (a background thread; checks every few minutes).
+    if settings.reminders_scheduler:
+        start_scheduler()
     yield
+    stop_scheduler()
 
 
 app = FastAPI(title="FleetShield API", version="0.1.0", lifespan=lifespan)
@@ -46,6 +51,7 @@ app.include_router(documents.router)
 app.include_router(dashboard.router)
 app.include_router(company.router)
 app.include_router(fmcsa.router)
+app.include_router(reminders.router)
 
 
 @app.get("/api/health")

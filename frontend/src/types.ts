@@ -220,3 +220,34 @@ export interface FmcsaReport {
   recent: FmcsaInspection[];
   recent_limit: number;
 }
+
+// ---------- Reminders ----------
+
+export interface ReminderSettings {
+  enabled: boolean;
+  emails: string[];
+  days: number[];
+}
+
+export interface ReminderItem extends Alert {
+  step: string;
+  step_label: string;
+}
+
+export interface ReminderStatus {
+  settings: ReminderSettings;
+  default_emails: string[];
+  email_configured: boolean;
+  send_hour: number;
+  pending: ReminderItem[];
+}
+
+export interface ReminderRun {
+  id: number;
+  trigger: "daily" | "manual" | "test";
+  status: "sent" | "failed" | "nothing_due";
+  items: number;
+  recipients: string;
+  detail: string;
+  created_at: string;
+}

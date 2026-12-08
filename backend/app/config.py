@@ -29,6 +29,22 @@ class Settings(BaseSettings):
     # How long a carrier's FMCSA data is reused before it is downloaded again.
     fmcsa_cache_hours: int = 12
 
+    # Email reminders. Any SMTP provider works (Gmail/Google Workspace with an app password,
+    # Outlook, Zoho, SendGrid, Amazon SES...). Leave SMTP_HOST empty to turn email off.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""  # e.g. "FleetShield <alerts@yourcompany.com>"; defaults to SMTP_USER
+    smtp_security: str = "starttls"  # starttls (port 587), ssl (port 465) or none
+    reminder_hour: int = 8  # daily reminder emails go out at this hour (server's local time)
+    reminders_scheduler: bool = True  # the background job that sends them
+    app_url: str = "http://localhost:5173"  # link in the emails
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host and (self.smtp_from or self.smtp_user))
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

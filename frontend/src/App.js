@@ -8,6 +8,7 @@ import Documents from "./pages/Documents";
 import Drivers from "./pages/Drivers";
 import Landing from "./pages/Landing";
 import { Login, Register } from "./pages/AuthPages";
+import Reminders from "./pages/Reminders";
 import Safety from "./pages/Safety";
 import Trucks from "./pages/Trucks";
 import { navigate, usePath } from "./router";
@@ -17,6 +18,7 @@ const APP_PAGES = {
     "/app/trucks": Trucks,
     "/app/documents": Documents,
     "/app/safety": Safety,
+    "/app/reminders": Reminders,
     "/app/activity": Activity,
 };
 export default function App() {

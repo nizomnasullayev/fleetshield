@@ -8,6 +8,8 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["UPLOAD_DIR"] = f"{_tmp}/uploads"
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["VIN_LOOKUP"] = "false"  # no calls to NHTSA from tests
+os.environ["REMINDERS_SCHEDULER"] = "false"  # tests call the reminder job directly
+os.environ["SMTP_HOST"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

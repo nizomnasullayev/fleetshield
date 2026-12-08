@@ -14,6 +14,7 @@ Simple safety & DOT compliance for trucking carriers: drivers, trucks, documents
 | Trucks | Unit, VIN, make/model/year, plate, registration, annual inspection, insurance. **Drop a registration or IRP cab card to fill the form** (see below) |
 | Documents | **Drag & drop** one or many PDF/JPG/PNG files (max 10 MB each) anywhere on the page. Type is detected from the file name. Attach to a driver or truck, optional expiry date |
 | Safety (FMCSA) | Look up any USDOT number: carrier details, MCS-150 date, operating authority and insurance on file, 24 months of roadside inspections, out-of-service rates, violations by BASIC. Inspected VINs are matched to your trucks (see below) |
+| Reminders | **Daily email** about anything expired or expiring: 30/14/7/1 days before (you choose), on the day, then weekly while expired. Each reminder is sent once. Choose who gets them; see what the next email will include and the history |
 | Dashboard | Counts, plus a "Needs attention" list (expired and due within 30 days) |
 | Activity | Every create/update/delete/upload is logged with who and when |
 
@@ -39,6 +40,15 @@ In the Add/Edit truck window, drop a registration or IRP cab card (`app/vehicle_
 4. **VIN check digit:** the 9th character proves the VIN was read right. A single misread character is repaired only when exactly one fix is possible. Otherwise the form says "check this VIN".
 5. **Make, model and year** come from NHTSA's free VIN decoder (only the VIN is sent). Set `VIN_LOOKUP=false` to keep it offline.
 6. **AI (optional),** only if `ANTHROPIC_API_KEY` is set and fields are still missing.
+
+### Email reminders
+
+Reminders are sent over SMTP, so any email provider works. Add the `SMTP_*` settings to `backend/.env` (examples for Gmail, Outlook, Zoho and SendGrid are in `.env.example`) and restart the backend. Then open **Reminders** in the app and click **Send test email**.
+
+- **One email a day per company,** at `REMINDER_HOUR` (default 8:00, server time). A background job in the backend checks every 5 minutes. It claims each company's daily email before sending, so two backend processes never send it twice.
+- **Each reminder is sent once.** Every item goes through steps (each "days before" setting, the expiry day, then weekly for 8 weeks after). Each step is emailed once (table `reminders_sent`). Missed steps are caught up. A renewed item with a new expiry date starts over.
+- **Recipients:** by default the account owner. You can set a list of addresses on the Reminders page.
+- **Failures:** if sending fails, nothing is marked as sent. The error shows in the Reminders history, and it tries again the next day (or click **Send these now**).
 
 ### FMCSA lookup
 
@@ -110,7 +120,9 @@ backend/app/
   cdl_scan.py, cdl_ocr.py, cdl_states.py   CDL reading
   vehicle_scan.py  registration / cab card reading
   db_upgrade.py    adds new columns to existing tables (until Alembic)
-  routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa
+  alerts.py        expiring/expired items (dashboard + reminders)
+  reminders.py, mailer.py   daily reminder emails over SMTP
+  routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa, reminders
 
 frontend/src/
   main.tsx, App.tsx   entry + routes
@@ -118,12 +130,12 @@ frontend/src/
   api.ts, auth.tsx    API calls and login state
   styles.css          all styles
   components/         layout, modal, icons, expiry badge
-  pages/              Landing, AuthPages, Dashboard, Drivers, Trucks, Documents, Safety, Activity
+  pages/              Landing, AuthPages, Dashboard, Drivers, Trucks, Documents, Safety, Reminders, Activity
 ```
 
 ## Next steps (planned)
 
 1. Alembic migrations (replace auto-create of tables)
-2. Email/SMS reminders for expiring items (background job)
-3. Team members and roles
+2. Team members and roles
+3. SMS reminders, and reminders to drivers themselves
 4. AI assistant over fleet data
