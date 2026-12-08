@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     reminders_scheduler: bool = True  # the background job that sends them
     app_url: str = "http://localhost:5173"  # link in the emails
 
+    # Telegram reminders: a bot token from @BotFather. Leave empty to turn Telegram off.
+    telegram_bot_token: str = ""
+    telegram_polling: bool = True  # read the bot's messages (needed to connect chats)
+
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host and (self.smtp_from or self.smtp_user))

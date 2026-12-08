@@ -8,6 +8,9 @@ backend/uploads/
 # Node
 frontend/node_modules/
 frontend/dist/
+# compiled copies from running plain `tsc` (Vite would load them instead of the .tsx)
+frontend/src/**/*.js
+frontend/vite.config.js
 
 # Editors / OS
 .vscode/

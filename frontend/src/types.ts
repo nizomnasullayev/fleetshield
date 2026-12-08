@@ -225,6 +225,7 @@ export interface FmcsaReport {
 
 export interface ReminderSettings {
   enabled: boolean;
+  email_enabled: boolean;
   emails: string[];
   days: number[];
 }
@@ -232,18 +233,42 @@ export interface ReminderSettings {
 export interface ReminderItem extends Alert {
   step: string;
   step_label: string;
+  channels: Channel[];
+}
+
+export type Channel = "email" | "telegram";
+
+export interface TelegramChat {
+  id: number;
+  title: string;
+  kind: "private" | "group" | "supergroup" | "channel";
+  created_at: string;
+}
+
+export interface TelegramStatus {
+  configured: boolean;
+  bot_username: string | null;
+  chats: TelegramChat[];
+}
+
+export interface TelegramLink {
+  url: string;
+  group_url: string;
+  expires_at: string;
 }
 
 export interface ReminderStatus {
   settings: ReminderSettings;
   default_emails: string[];
   email_configured: boolean;
+  telegram: TelegramStatus;
   send_hour: number;
   pending: ReminderItem[];
 }
 
 export interface ReminderRun {
   id: number;
+  channel: Channel | null; // null: older email runs
   trigger: "daily" | "manual" | "test";
   status: "sent" | "failed" | "nothing_due";
   items: number;

@@ -214,6 +214,7 @@ _EMAIL_RE = r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$"
 
 class ReminderSettings(BaseModel):
     enabled: bool = True
+    email_enabled: bool = True
     emails: list[str] = Field(default_factory=list, max_length=10)
     days: list[int] = Field(default_factory=lambda: [30, 14, 7, 1], min_length=1, max_length=6)
 
@@ -242,18 +243,40 @@ class ReminderSettings(BaseModel):
 class ReminderItem(Alert):
     step: str
     step_label: str
+    channels: list[str] = []  # where this reminder is still to be sent: email, telegram
+
+
+class TelegramChatOut(ORM):
+    id: int
+    title: str
+    kind: str
+    created_at: datetime
+
+
+class TelegramStatus(BaseModel):
+    configured: bool
+    bot_username: str | None
+    chats: list[TelegramChatOut]
+
+
+class TelegramLinkOut(BaseModel):
+    url: str  # open in Telegram, press Start (private chat)
+    group_url: str  # pick a group to add the bot to
+    expires_at: datetime
 
 
 class ReminderStatusOut(BaseModel):
     settings: ReminderSettings
     default_emails: list[str]  # used when no emails are set: the company's owners
     email_configured: bool
+    telegram: TelegramStatus
     send_hour: int
-    pending: list[ReminderItem]  # what the next email will include
+    pending: list[ReminderItem]  # what the next reminders will include
 
 
 class ReminderRunOut(ORM):
     id: int
+    channel: str | None
     trigger: str
     status: str
     items: int

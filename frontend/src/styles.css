@@ -2492,6 +2492,107 @@ fieldset:disabled .day-chip {
   font-size: 13px;
 }
 
+.reminders-col {
+  display: grid;
+  gap: 24px;
+  align-content: start;
+}
+
+.reminder-form .form-group .notice {
+  margin-bottom: 4px;
+}
+
+.tg-chats {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.tg-chats li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 10px 16px;
+  background: var(--green-light);
+  border: 1px solid #cdeedd;
+}
+
+.tg-chats li + li {
+  margin-top: 8px;
+}
+
+/* the green bar on the left */
+.tg-chats li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--green);
+}
+
+.tg-chats strong {
+  display: block;
+  font-size: 14px;
+}
+
+.tg-chats small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tg-link {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px dashed var(--green);
+  background: var(--white);
+}
+
+.tg-link p {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+
+.tg-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.channel-tags {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+
+.channel-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #4b5761;
+  background: #eef1f4;
+  border-left: 2px solid #aeb8c0;
+}
+
+.channel-tag.channel-telegram {
+  color: #1d6fa5;
+  background: #e8f3fb;
+  border-left-color: #2aa3e3;
+}
+
+.channel-tag.channel-email {
+  color: var(--green-dark);
+  background: var(--green-light);
+  border-left-color: var(--green);
+}
+
 /* =========================================================
    Responsive
    ========================================================= */

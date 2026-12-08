@@ -31,3 +31,17 @@ def add_missing_columns(engine: Engine) -> None:
                 col_type = column.type.compile(dialect=engine.dialect)
                 conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {col_type}'))
                 log.info("Database: added column %s.%s", table.name, column.name)
+
+
+def move_old_reminder_records(engine: Engine) -> None:
+    """Reminders used to be email-only, recorded in "reminders_sent". They now live in
+    "reminder_deliveries" with a channel. Copy the old rows over once, then drop the old table."""
+    if "reminders_sent" not in inspect(engine).get_table_names():
+        return
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO reminder_deliveries (company_id, channel, kind, entity_id, item, due_date, step, sent_at) "
+            "SELECT company_id, 'email', kind, entity_id, item, due_date, step, sent_at FROM reminders_sent"
+        ))
+        conn.execute(text("DROP TABLE reminders_sent"))
+    log.info("Database: moved email reminder records to reminder_deliveries")

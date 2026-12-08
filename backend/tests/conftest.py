@@ -10,6 +10,8 @@ os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["VIN_LOOKUP"] = "false"  # no calls to NHTSA from tests
 os.environ["REMINDERS_SCHEDULER"] = "false"  # tests call the reminder job directly
 os.environ["SMTP_HOST"] = ""
+os.environ["TELEGRAM_BOT_TOKEN"] = ""  # tests fake the Telegram API
+os.environ["TELEGRAM_POLLING"] = "false"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

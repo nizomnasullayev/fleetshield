@@ -1,32 +1,36 @@
-"""Daily email reminders about expiring and expired items.
+"""Daily reminders about expiring and expired items, by email and Telegram.
 
-Each company gets at most one summary email a day. Every item is reminded once per step:
-each "days before" setting (default 30, 14, 7 and 1), the day it expires, then weekly for
-8 weeks while still expired. A step that was missed (server off, item added late) is
-caught up the next time, and a renewed item (new expiry date) starts over.
+Each company gets at most one summary a day per channel. Every item is reminded once per
+step: each "days before" setting (default 30, 14, 7 and 1), the day it expires, then weekly
+for 8 weeks while still expired. Each channel remembers on its own what it delivered, so a
+failed email doesn't stop Telegram (or the other way round). A step that was missed (server
+off, item added late) is caught up the next time; a renewed item (new expiry date) starts over.
 """
 
 from __future__ import annotations
 
 import html
 import logging
+import secrets
 import threading
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
+from . import telegram
 from .alerts import collect_alerts
 from .config import settings
 from .database import SessionLocal
 from .mailer import EmailError, send_email
-from .models import Company, ReminderRun, ReminderSent, User
+from .models import Company, ReminderDelivery, ReminderRun, TelegramChat, User
 from .schemas import Alert, ReminderItem, ReminderSettings
 
 log = logging.getLogger("fleetshield.reminders")
 
 OVERDUE_WEEKS = 8
 DEFAULT_DAYS = [30, 14, 7, 1]
+LINK_MINUTES = 30  # how long a "Connect Telegram" link works
 
 
 # ---------- Settings ----------
@@ -36,6 +40,7 @@ def get_settings(company: Company) -> ReminderSettings:
     emails = [e for e in (company.reminder_emails or "").split(",") if e.strip()]
     return ReminderSettings(
         enabled=company.reminders_enabled is not False,
+        email_enabled=company.reminder_email_enabled is not False,
         emails=emails,
         days=days or DEFAULT_DAYS,
     )
@@ -43,6 +48,7 @@ def get_settings(company: Company) -> ReminderSettings:
 
 def save_settings(company: Company, data: ReminderSettings) -> None:
     company.reminders_enabled = data.enabled
+    company.reminder_email_enabled = data.email_enabled
     company.reminder_emails = ",".join(data.emails) or None
     company.reminder_days = ",".join(str(d) for d in data.days)
 
@@ -55,6 +61,23 @@ def owner_emails(db: Session, company_id: int) -> list[str]:
 
 def recipients(db: Session, company: Company) -> list[str]:
     return get_settings(company).emails or owner_emails(db, company.id)
+
+
+def telegram_chats(db: Session, company_id: int) -> list[TelegramChat]:
+    return list(db.scalars(select(TelegramChat).where(TelegramChat.company_id == company_id).order_by(TelegramChat.id)))
+
+
+def active_channels(db: Session, company: Company) -> list[str]:
+    """Channels that will actually deliver for this company right now."""
+    cfg = get_settings(company)
+    if not cfg.enabled:
+        return []
+    out = []
+    if settings.smtp_configured and cfg.email_enabled and recipients(db, company):
+        out.append("email")
+    if telegram.configured() and telegram_chats(db, company.id):
+        out.append("telegram")
+    return out
 
 
 # ---------- Steps ----------
@@ -79,24 +102,30 @@ def step_label(step: str) -> str:
     return f"Expired, weekly reminder {int(n) + 1}"
 
 
-def pending(db: Session, company: Company, today: date | None = None) -> list[ReminderItem]:
-    """Items the next reminder email would include (steps not emailed yet)."""
+def pending(db: Session, company: Company, today: date | None = None,
+            channels: list[str] | None = None) -> list[ReminderItem]:
+    """Reminders not delivered yet on the given channels (default: the active ones, or email
+    when none is active, so the page can still show what would be sent)."""
     today = today or date.today()
+    channels = channels if channels is not None else (active_channels(db, company) or ["email"])
     cfg = get_settings(company)
     alerts = collect_alerts(db, company.id, max(cfg.days), today)
-    sent = {
-        (r.kind, r.entity_id, r.item, r.due_date, r.step)
-        for r in db.scalars(select(ReminderSent).where(ReminderSent.company_id == company.id))
+    delivered = {
+        (r.channel, r.kind, r.entity_id, r.item, r.due_date, r.step)
+        for r in db.scalars(select(ReminderDelivery).where(ReminderDelivery.company_id == company.id))
     }
     out = []
     for a in alerts:
         step = step_for(a.days_left, cfg.days)
-        if step and (a.kind, a.entity_id, a.item, a.due_date, step) not in sent:
-            out.append(ReminderItem(**a.model_dump(), step=step, step_label=step_label(step)))
+        if not step:
+            continue
+        missing = [c for c in channels if (c, a.kind, a.entity_id, a.item, a.due_date, step) not in delivered]
+        if missing:
+            out.append(ReminderItem(**a.model_dump(), step=step, step_label=step_label(step), channels=missing))
     return out
 
 
-# ---------- The email ----------
+# ---------- Messages ----------
 
 def _when(a: Alert) -> str:
     if a.days_left < 0:
@@ -107,24 +136,29 @@ def _when(a: Alert) -> str:
     return f"expires in {a.days_left} day{'s' if a.days_left != 1 else ''}"
 
 
-def build_email(company: Company, items: list[ReminderItem]) -> tuple[str, str, str]:
-    expired = [i for i in items if i.days_left < 0]
-    today = [i for i in items if i.days_left == 0]
-    soon = [i for i in items if i.days_left > 0]
-    parts = []
-    if expired:
-        parts.append(f"{len(expired)} expired")
-    if today:
-        parts.append(f"{len(today)} expiring today")
-    if soon:
-        parts.append(f"{len(soon)} expiring soon")
-    subject = f"FleetShield: {', '.join(parts)} – {company.name}"
+def _groups(items: list[ReminderItem]):
+    return [
+        ("Expired", [i for i in items if i.days_left < 0], "#dc3f3f", "🔴"),
+        ("Expires today", [i for i in items if i.days_left == 0], "#e8930c", "🟠"),
+        ("Coming up", [i for i in items if i.days_left > 0], "#20b26b", "🟢"),
+    ]
 
-    groups = [("Expired", expired, "#dc3f3f"), ("Expires today", today, "#e8930c"), ("Coming up", soon, "#20b26b")]
+
+def summary(items: list[ReminderItem]) -> str:
+    counts = {
+        "expired": sum(i.days_left < 0 for i in items),
+        "expiring today": sum(i.days_left == 0 for i in items),
+        "expiring soon": sum(i.days_left > 0 for i in items),
+    }
+    return ", ".join(f"{n} {label}" for label, n in counts.items() if n)
+
+
+def build_email(company: Company, items: list[ReminderItem]) -> tuple[str, str, str]:
+    subject = f"FleetShield: {summary(items)} – {company.name}"
     link = settings.app_url.rstrip("/") + "/app"
 
     text_lines = [f"Hello from FleetShield. These items for {company.name} need attention:", ""]
-    for title, group, _ in groups:
+    for title, group, _, _ in _groups(items):
         if group:
             text_lines.append(f"{title}:")
             text_lines += [f"  - {i.item}: {i.name}, {_when(i)} ({i.due_date:%b %d, %Y})" for i in group]
@@ -134,7 +168,7 @@ def build_email(company: Company, items: list[ReminderItem]) -> tuple[str, str, 
                    "Change who gets them, or turn them off, on the Reminders page."]
 
     rows = []
-    for title, group, color in groups:
+    for title, group, color, _ in _groups(items):
         if not group:
             continue
         rows.append(
@@ -169,55 +203,106 @@ for your company. Change who gets them, or turn them off, on the Reminders page.
     return subject, "\n".join(text_lines), body
 
 
+def build_telegram(company: Company, items: list[ReminderItem]) -> str:
+    lines = [f"🛡 <b>FleetShield</b> · {html.escape(company.name)}", html.escape(summary(items).capitalize()), ""]
+    for title, group, _, dot in _groups(items):
+        if group:
+            lines.append(f"{dot} <b>{title}</b>")
+            lines += [f"• <b>{html.escape(i.item)}</b>: {html.escape(i.name)}, {_when(i)} ({i.due_date:%b %d, %Y})"
+                      for i in group]
+            lines.append("")
+    lines.append(f"Open FleetShield: {html.escape(settings.app_url.rstrip('/') + '/app')}")
+    return "\n".join(lines)
+
+
 # ---------- Sending ----------
 
-def send_reminders(db: Session, company: Company, trigger: str, today: date | None = None) -> ReminderRun:
-    """Email everything pending to the company's recipients and remember what was sent."""
-    items = pending(db, company, today)
-    to = recipients(db, company)
-    run = ReminderRun(company_id=company.id, trigger=trigger, items=len(items), recipients=", ".join(to))
+def _deliver_telegram(db: Session, company: Company, text: str) -> tuple[int, list[str]]:
+    """Send to every connected chat. Returns (chats reached, error messages). Chats that
+    blocked or removed the bot are disconnected."""
+    ok, errors = 0, []
+    for chat in telegram_chats(db, company.id):
+        try:
+            telegram.send_message(chat.chat_id, text)
+            ok += 1
+        except telegram.ChatGone:
+            log.info("Telegram chat %s is gone; disconnecting it", chat.id)
+            errors.append(f"{chat.title} can't be reached anymore (bot blocked or removed), so it was disconnected.")
+            db.delete(chat)
+        except telegram.TelegramError as exc:
+            errors.append(f"{chat.title}: {exc}")
+    return ok, errors
+
+
+def _send_channel(db: Session, company: Company, channel: str, trigger: str, today: date | None) -> ReminderRun:
+    items = pending(db, company, today, [channel])
+    run = ReminderRun(company_id=company.id, channel=channel, trigger=trigger, items=len(items))
+    if channel == "email":
+        to = recipients(db, company)
+        run.recipients = ", ".join(to)
+    else:
+        run.recipients = ", ".join(c.title for c in telegram_chats(db, company.id))
+
     if not items:
         run.status, run.detail = "nothing_due", "Nothing new to remind about."
-    elif not to:
-        run.status, run.detail = "failed", "No one to send to. Add an email address."
-    else:
+    elif channel == "email":
         subject, text, body = build_email(company, items)
         try:
             send_email(to, subject, text, body)
+            run.status, run.detail = "sent", subject
         except EmailError as exc:
             run.status, run.detail = "failed", str(exc)
-        else:
-            run.status, run.detail = "sent", subject
-            for i in items:
-                db.add(ReminderSent(company_id=company.id, kind=i.kind, entity_id=i.entity_id, item=i.item,
-                                    due_date=i.due_date, step=i.step))
+    else:
+        reached, errors = _deliver_telegram(db, company, build_telegram(company, items))
+        run.status = "sent" if reached else "failed"
+        run.detail = " ".join(errors) if errors else f"FleetShield: {summary(items)}"
+
+    if run.status == "sent":
+        for i in items:
+            db.add(ReminderDelivery(company_id=company.id, channel=channel, kind=i.kind, entity_id=i.entity_id,
+                                    item=i.item, due_date=i.due_date, step=i.step))
     db.add(run)
     db.commit()
     return run
 
 
-def send_test(db: Session, company: Company, to: list[str]) -> ReminderRun:
-    run = ReminderRun(company_id=company.id, trigger="test", items=0, recipients=", ".join(to))
-    try:
-        send_email(
-            to,
-            f"FleetShield test email – {company.name}",
-            "This is a test from FleetShield. Email reminders can reach this address.",
-            '<p style="font:15px Arial,sans-serif">This is a test from <b>FleetShield</b>. '
-            "Email reminders can reach this address.</p>",
-        )
-        run.status, run.detail = "sent", "Test email"
-    except EmailError as exc:
-        run.status, run.detail = "failed", str(exc)
+def send_reminders(db: Session, company: Company, trigger: str, today: date | None = None) -> list[ReminderRun]:
+    """Send everything pending on every active channel. One history row per channel."""
+    return [_send_channel(db, company, ch, trigger, today) for ch in active_channels(db, company)]
+
+
+def send_test(db: Session, company: Company, channel: str) -> ReminderRun:
+    run = ReminderRun(company_id=company.id, channel=channel, trigger="test", items=0)
+    if channel == "email":
+        to = recipients(db, company)
+        run.recipients = ", ".join(to)
+        try:
+            send_email(
+                to,
+                f"FleetShield test email – {company.name}",
+                "This is a test from FleetShield. Email reminders can reach this address.",
+                '<p style="font:15px Arial,sans-serif">This is a test from <b>FleetShield</b>. '
+                "Email reminders can reach this address.</p>",
+            )
+            run.status, run.detail = "sent", "Test email"
+        except EmailError as exc:
+            run.status, run.detail = "failed", str(exc)
+    else:
+        run.recipients = ", ".join(c.title for c in telegram_chats(db, company.id))
+        text = f"🛡 <b>FleetShield</b> · {html.escape(company.name)}\nThis is a test. Reminders will arrive in this chat."
+        reached, errors = _deliver_telegram(db, company, text)
+        run.status = "sent" if reached else "failed"
+        run.detail = " ".join(errors) if errors else "Test message"
     db.add(run)
     db.commit()
     return run
 
 
 def run_daily(now: datetime | None = None) -> int:
-    """Send today's email for every company that hasn't had one yet. Returns how many were sent."""
+    """Send today's reminders for every company that hasn't had them yet. Returns how many
+    channel messages were sent."""
     now = now or datetime.now()
-    if now.hour < settings.reminder_hour or not settings.smtp_configured:
+    if now.hour < settings.reminder_hour or not (settings.smtp_configured or telegram.configured()):
         return 0
     today = now.date()
     sent = 0
@@ -239,39 +324,135 @@ def run_daily(now: datetime | None = None) -> int:
                 continue
             company = db.get(Company, company_id)
             try:
-                run = send_reminders(db, company, "daily", today)
+                runs = send_reminders(db, company, "daily", today)
             except Exception:
                 log.exception("Reminders failed for company %s", company_id)
                 db.rollback()
                 continue
-            if run.status == "nothing_due":  # keep the history about emails, not quiet days
-                db.delete(run)
-                db.commit()
-            elif run.status == "sent":
-                sent += 1
-            else:
-                log.warning("Reminder email for company %s failed: %s", company_id, run.detail)
+            for run in runs:
+                if run.status == "nothing_due":  # keep the history about messages, not quiet days
+                    db.delete(run)
+                elif run.status == "sent":
+                    sent += 1
+                else:
+                    log.warning("Reminder %s for company %s failed: %s", run.channel, company_id, run.detail)
+            db.commit()
     return sent
 
+
+# ---------- Connecting Telegram chats ----------
+
+def new_link_code(db: Session, company: Company) -> tuple[str, datetime]:
+    code = secrets.token_urlsafe(12)  # letters, digits, - and _ (allowed in t.me start links)
+    expires = datetime.now(timezone.utc) + timedelta(minutes=LINK_MINUTES)
+    company.telegram_link_code, company.telegram_link_expires = code, expires
+    db.commit()
+    return code, expires
+
+
+def _chat_title(chat: dict) -> str:
+    if chat.get("title"):
+        return chat["title"][:200]
+    name = " ".join(x for x in (chat.get("first_name"), chat.get("last_name")) if x)
+    return (name or ("@" + chat["username"] if chat.get("username") else "Telegram chat"))[:200]
+
+
+def handle_update(db: Session, update: dict) -> str | None:
+    """React to one Telegram update. Returns the reply text sent (for tests), if any."""
+    member = update.get("my_chat_member")
+    if member:  # the bot was removed from a group, or a person blocked it
+        if member["new_chat_member"]["status"] in ("left", "kicked"):
+            db.execute(delete(TelegramChat).where(TelegramChat.chat_id == member["chat"]["id"]))
+            db.commit()
+        return None
+
+    message = update.get("message") or {}
+    text = (message.get("text") or "").strip()
+    chat = message.get("chat")
+    if not chat or not text.startswith("/"):
+        return None
+    command, _, arg = text.partition(" ")
+    command = command.split("@")[0].lower()
+    arg = arg.strip()
+
+    if command == "/start" and arg:
+        company = db.scalar(select(Company).where(Company.telegram_link_code == arg))
+        expires = company.telegram_link_expires if company else None
+        if expires and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if not company or not expires or expires < datetime.now(timezone.utc):
+            reply = ("This link has expired or was already used. In FleetShield, open Reminders and "
+                     "click Connect Telegram to get a new one.")
+        else:
+            company.telegram_link_code = company.telegram_link_expires = None
+            exists = db.scalar(select(TelegramChat).where(TelegramChat.company_id == company.id,
+                                                          TelegramChat.chat_id == chat["id"]))
+            if not exists:
+                db.add(TelegramChat(company_id=company.id, chat_id=chat["id"], title=_chat_title(chat),
+                                    kind=chat.get("type", "private")))
+            db.commit()
+            reply = (f"✅ Connected to <b>{html.escape(company.name)}</b>. FleetShield reminders about "
+                     "expiring CDLs, medical cards, registrations and documents will arrive here.\n"
+                     "Send /stop to stop them.")
+    elif command == "/start":
+        reply = ("Hi! I send FleetShield reminders. To connect this chat, open FleetShield, go to "
+                 "Reminders and click Connect Telegram.")
+    elif command == "/stop":
+        removed = db.execute(delete(TelegramChat).where(TelegramChat.chat_id == chat["id"])).rowcount
+        db.commit()
+        reply = "Stopped. This chat won't get FleetShield reminders anymore." if removed else \
+            "This chat isn't connected to FleetShield."
+    else:
+        return None
+    try:
+        telegram.call("sendMessage", chat_id=chat["id"], text=reply, parse_mode="HTML")
+    except telegram.TelegramError as exc:
+        log.info("Couldn't reply in Telegram: %s", exc)
+    return reply
+
+
+# ---------- Background jobs ----------
 
 _stop = threading.Event()
 
 
-def start_scheduler() -> None:
-    """Check every 5 minutes whether today's emails are due (they go out once a day)."""
-    def loop():
-        if not settings.smtp_configured:
-            log.info("Email reminders are off: SMTP settings are not in backend/.env")
-        wait = 10  # first check shortly after startup
-        while not _stop.wait(wait):
-            wait = 300
-            try:
-                run_daily()
-            except Exception:
-                log.exception("Reminder check failed")
+def _reminder_loop() -> None:
+    if not (settings.smtp_configured or telegram.configured()):
+        log.info("Reminders are off: no SMTP or Telegram settings in backend/.env")
+    wait = 10  # first check shortly after startup
+    while not _stop.wait(wait):
+        wait = 300
+        try:
+            run_daily()
+        except Exception:
+            log.exception("Reminder check failed")
 
+
+def _telegram_loop() -> None:
+    """Read the bot's messages (long polling), so people can connect chats with /start."""
+    offset = None
+    while not _stop.is_set():
+        try:
+            updates = telegram.call("getUpdates", http_timeout=35, timeout=25, offset=offset,
+                                    allowed_updates=["message", "my_chat_member"])
+        except telegram.TelegramError as exc:
+            log.warning("Telegram polling: %s", exc)
+            _stop.wait(30)
+            continue
+        for upd in updates:
+            offset = upd["update_id"] + 1
+            try:
+                with SessionLocal() as db:
+                    handle_update(db, upd)
+            except Exception:
+                log.exception("Couldn't handle a Telegram update")
+
+
+def start_scheduler() -> None:
     _stop.clear()
-    threading.Thread(target=loop, name="reminders", daemon=True).start()
+    threading.Thread(target=_reminder_loop, name="reminders", daemon=True).start()
+    if telegram.configured() and settings.telegram_polling:
+        threading.Thread(target=_telegram_loop, name="telegram", daemon=True).start()
 
 
 def stop_scheduler() -> None:

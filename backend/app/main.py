@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import cdl_ocr, models  # noqa: F401  (models registers tables on Base.metadata)
 from .config import settings
 from .database import Base, engine
-from .db_upgrade import add_missing_columns
+from .db_upgrade import add_missing_columns, move_old_reminder_records
 from .routers import auth, company, dashboard, documents, drivers, fmcsa, reminders, trucks
 from .reminders import start_scheduler, stop_scheduler
 
@@ -25,9 +25,10 @@ async def lifespan(_: FastAPI):
     # V1: create tables directly. Switch to Alembic migrations once the schema settles.
     Base.metadata.create_all(bind=engine)
     add_missing_columns(engine)
+    move_old_reminder_records(engine)
     # Load the OCR models in the background so startup stays fast and the first CDL scan isn't slow.
     threading.Thread(target=cdl_ocr.warm_up, daemon=True).start()
-    # Daily email reminders (a background thread; checks every few minutes).
+    # Daily email/Telegram reminders and the Telegram bot (background threads).
     if settings.reminders_scheduler:
         start_scheduler()
     yield
