@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { useCan } from "../auth";
 import { PageHeader } from "../components/AppLayout";
 import DropZone, { checkFiles } from "../components/DropZone";
 import Expiry from "../components/Expiry";
@@ -9,6 +10,7 @@ import type { CdlScan, Driver } from "../types";
 import { fillInputs, formatDate, formValues } from "../utils";
 
 export default function Drivers() {
+  const can = useCan();
   const [drivers, setDrivers] = useState<Driver[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -34,9 +36,11 @@ export default function Drivers() {
         title="Drivers"
         subtitle="Keep CDL and medical card dates current. We flag anything expiring soon."
         action={
-          <button className="btn btn-primary" onClick={() => setEditing("new")}>
-            Add driver
-          </button>
+          can.edit && (
+            <button className="btn btn-primary" onClick={() => setEditing("new")}>
+              Add driver
+            </button>
+          )
         }
       />
       {error && <div className="form-error">{error}</div>}
@@ -139,6 +143,7 @@ const SOURCE_LABEL: Record<CdlScan["source"], string> = {
 };
 
 function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClose: () => void; onSaved: () => void }) {
+  const readOnly = !useCan().edit; // viewers can look, not change
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
@@ -252,140 +257,146 @@ function DriverForm({ driver, onClose, onSaved }: { driver: Driver | null; onClo
   const v = (k: keyof Driver) => (driver?.[k] as string | null) ?? "";
 
   return (
-    <Modal title={driver ? "Edit driver" : "Add driver"} onClose={onClose}>
+    <Modal title={readOnly ? "Driver" : driver ? "Edit driver" : "Add driver"} onClose={onClose}>
       <form className="form" onSubmit={submit} ref={formRef}>
-        <div className="cdl-scan">
-          <div className="cdl-scan-head">
-            <span className="cdl-scan-step">Fill from a CDL</span>
-            <label className="cdl-state">
-              License state
-              <select value={scanState} onChange={(e) => chooseState(e.target.value)} disabled={scanning}>
-                <option value="">Choose state…</option>
-                {states.map((s) => (
-                  <option key={s.code} value={s.code}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {scanState ? (
-            <DropZone
-              compact
-              busy={scanning}
-              onFiles={scanCdl}
-              icon={<UserIcon size={26} />}
-              title={scanning ? "Reading the license… this can take a few seconds" : "Drop the CDL here (front or back)"}
-              hint="A sharp photo or scan, straight on, no glare. The back (barcode) is the most accurate."
-            />
-          ) : (
-            <p className="cdl-scan-hint">Choose the state on the license, then drop a photo of it to fill the form.</p>
-          )}
-        </div>
-        {scanNote && (
-          <div className={`scan-note ${scanNote.ok ? "scan-ok" : "scan-error"}`} role="status">
-            <p>{scanNote.text}</p>
-            {scanNote.warnings?.map((w) => (
-              <p key={w} className="scan-warning">
-                {w}
-              </p>
-            ))}
-            {scanNote.ok && cdlFile && (
-              <label className="check">
-                <input type="checkbox" checked={keepCdl} onChange={(e) => setKeepCdl(e.target.checked)} />
-                Save this CDL file to the driver's documents
+        {!readOnly && (
+          <div className="cdl-scan">
+            <div className="cdl-scan-head">
+              <span className="cdl-scan-step">Fill from a CDL</span>
+              <label className="cdl-state">
+                License state
+                <select value={scanState} onChange={(e) => chooseState(e.target.value)} disabled={scanning}>
+                  <option value="">Choose state…</option>
+                  {states.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
               </label>
+            </div>
+            {scanState ? (
+              <DropZone
+                compact
+                busy={scanning}
+                onFiles={scanCdl}
+                icon={<UserIcon size={26} />}
+                title={scanning ? "Reading the license… this can take a few seconds" : "Drop the CDL here (front or back)"}
+                hint="A sharp photo or scan, straight on, no glare. The back (barcode) is the most accurate."
+              />
+            ) : (
+              <p className="cdl-scan-hint">Choose the state on the license, then drop a photo of it to fill the form.</p>
             )}
           </div>
         )}
-        <div className="form-row">
-          <label>
-            First name
-            <input name="first_name" defaultValue={v("first_name")} required autoFocus />
-          </label>
-          <label>
-            Last name
-            <input name="last_name" defaultValue={v("last_name")} required />
-          </label>
-        </div>
-        <div className="form-row">
-          <label>
-            Phone
-            <input name="phone" type="tel" defaultValue={v("phone")} />
-          </label>
-          <label>
-            Email
-            <input name="email" type="email" defaultValue={v("email")} />
-          </label>
-        </div>
-        <fieldset className="form-group">
-          <legend>Address</legend>
-          <label>
-            Street
-            <input name="address_street" autoComplete="off" defaultValue={v("address_street")} />
-          </label>
-          <div className="form-row address-row">
+        <fieldset className="contents" disabled={readOnly}>
+          {scanNote && (
+            <div className={`scan-note ${scanNote.ok ? "scan-ok" : "scan-error"}`} role="status">
+              <p>{scanNote.text}</p>
+              {scanNote.warnings?.map((w) => (
+                <p key={w} className="scan-warning">
+                  {w}
+                </p>
+              ))}
+              {scanNote.ok && cdlFile && (
+                <label className="check">
+                  <input type="checkbox" checked={keepCdl} onChange={(e) => setKeepCdl(e.target.checked)} />
+                  Save this CDL file to the driver's documents
+                </label>
+              )}
+            </div>
+          )}
+          <div className="form-row">
             <label>
-              City
-              <input name="address_city" autoComplete="off" defaultValue={v("address_city")} />
+              First name
+              <input name="first_name" defaultValue={v("first_name")} required autoFocus />
+            </label>
+            <label>
+              Last name
+              <input name="last_name" defaultValue={v("last_name")} required />
+            </label>
+          </div>
+          <div className="form-row">
+            <label>
+              Phone
+              <input name="phone" type="tel" defaultValue={v("phone")} />
+            </label>
+            <label>
+              Email
+              <input name="email" type="email" defaultValue={v("email")} />
+            </label>
+          </div>
+          <fieldset className="form-group">
+            <legend>Address</legend>
+            <label>
+              Street
+              <input name="address_street" autoComplete="off" defaultValue={v("address_street")} />
+            </label>
+            <div className="form-row address-row">
+              <label>
+                City
+                <input name="address_city" autoComplete="off" defaultValue={v("address_city")} />
+              </label>
+              <label className="narrow">
+                State
+                <input name="address_state" maxLength={2} placeholder="TX" defaultValue={v("address_state")} />
+              </label>
+              <label className="zip">
+                ZIP
+                <input name="address_zip" maxLength={10} inputMode="numeric" defaultValue={v("address_zip")} />
+              </label>
+            </div>
+          </fieldset>
+          <div className="form-row">
+            <label>
+              CDL number
+              <input name="cdl_number" defaultValue={v("cdl_number")} />
             </label>
             <label className="narrow">
               State
-              <input name="address_state" maxLength={2} placeholder="TX" defaultValue={v("address_state")} />
+              <input name="cdl_state" maxLength={2} placeholder="TX" defaultValue={v("cdl_state")} />
             </label>
-            <label className="zip">
-              ZIP
-              <input name="address_zip" maxLength={10} inputMode="numeric" defaultValue={v("address_zip")} />
+          </div>
+          <div className="form-row">
+            <label>
+              CDL expires
+              <input name="cdl_expiry" type="date" defaultValue={v("cdl_expiry")} />
+            </label>
+            <label>
+              Medical card expires
+              <input name="medical_card_expiry" type="date" defaultValue={v("medical_card_expiry")} />
+            </label>
+          </div>
+          <div className="form-row">
+            <label>
+              Hire date
+              <input name="hire_date" type="date" defaultValue={v("hire_date")} />
+            </label>
+            <label>
+              Status
+              <select name="status" defaultValue={driver?.status ?? "active"}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
             </label>
           </div>
         </fieldset>
-        <div className="form-row">
-          <label>
-            CDL number
-            <input name="cdl_number" defaultValue={v("cdl_number")} />
-          </label>
-          <label className="narrow">
-            State
-            <input name="cdl_state" maxLength={2} placeholder="TX" defaultValue={v("cdl_state")} />
-          </label>
-        </div>
-        <div className="form-row">
-          <label>
-            CDL expires
-            <input name="cdl_expiry" type="date" defaultValue={v("cdl_expiry")} />
-          </label>
-          <label>
-            Medical card expires
-            <input name="medical_card_expiry" type="date" defaultValue={v("medical_card_expiry")} />
-          </label>
-        </div>
-        <div className="form-row">
-          <label>
-            Hire date
-            <input name="hire_date" type="date" defaultValue={v("hire_date")} />
-          </label>
-          <label>
-            Status
-            <select name="status" defaultValue={driver?.status ?? "active"}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </label>
-        </div>
         {error && <div className="form-error">{error}</div>}
         <div className="form-actions">
-          {driver && (
+          {driver && !readOnly && (
             <button type="button" className="btn btn-danger-ghost" onClick={remove} disabled={busy}>
               Remove
             </button>
           )}
           <span className="spacer" />
           <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Cancel
+            {readOnly ? "Close" : "Cancel"}
           </button>
-          <button className="btn btn-primary" disabled={busy}>
-            {busy ? "Saving…" : "Save"}
-          </button>
+          {!readOnly && (
+            <button className="btn btn-primary" disabled={busy}>
+              {busy ? "Saving…" : "Save"}
+            </button>
+          )}
         </div>
       </form>
     </Modal>

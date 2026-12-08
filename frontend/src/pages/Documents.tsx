@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, openFile } from "../api";
+import { useCan } from "../auth";
 import { PageHeader } from "../components/AppLayout";
 import Expiry from "../components/Expiry";
 import DropZone, { checkFiles, MAX_FILE_MB, usePageFileDrop } from "../components/DropZone";
@@ -9,6 +10,7 @@ import { DOC_TYPES, type DocumentItem, type Driver, type Truck } from "../types"
 import { formatDate, formatSize } from "../utils";
 
 export default function Documents() {
+  const can = useCan();
   const [docs, setDocs] = useState<DocumentItem[] | null>(null);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [trucks, setTrucks] = useState<Truck[]>([]);
@@ -19,7 +21,7 @@ export default function Documents() {
   const [dropped, setDropped] = useState<File[]>([]);
 
   // Drop files anywhere on the page to open the upload window with them.
-  const dragging = usePageFileDrop(!uploading, (files) => {
+  const dragging = usePageFileDrop(can.edit && !uploading, (files) => {
     setDropped(files);
     setUploading(true);
   });
@@ -68,9 +70,11 @@ export default function Documents() {
         title="Documents"
         subtitle="One place for CDLs, medical cards, registrations, permits and more."
         action={
-          <button className="btn btn-primary" onClick={openUpload}>
-            Upload documents
-          </button>
+          can.edit && (
+            <button className="btn btn-primary" onClick={openUpload}>
+              Upload documents
+            </button>
+          )
         }
       />
       {error && <div className="form-error">{error}</div>}
@@ -85,7 +89,7 @@ export default function Documents() {
         </div>
       )}
 
-      {docs && docs.length === 0 && (
+      {docs && docs.length === 0 && can.edit && (
         <DropZone
           multiple
           onFiles={(files) => {
@@ -161,10 +165,15 @@ export default function Documents() {
                 <td className="right nowrap">
                   <button className="btn btn-small btn-ghost" onClick={() => view(d)}>
                     View
-                  </button>{" "}
-                  <button className="btn btn-small btn-danger-ghost" onClick={() => remove(d)}>
-                    Delete
                   </button>
+                  {can.edit && (
+                    <>
+                      {" "}
+                      <button className="btn btn-small btn-danger-ghost" onClick={() => remove(d)}>
+                        Delete
+                      </button>
+                    </>
+                  )}
                 </td>
               </tr>
             ))}

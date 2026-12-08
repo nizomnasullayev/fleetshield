@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../api";
-import { useAuth } from "../auth";
+import { useAuth, useCan } from "../auth";
 import { PageHeader } from "../components/AppLayout";
 import { ClipboardIcon, SearchIcon } from "../components/Icons";
 import type { Company, FmcsaInspection, FmcsaReport } from "../types";
@@ -10,6 +10,7 @@ const money = (n: number) => (n ? `$${n.toLocaleString()}` : "None");
 const pct = (n: number | null) => (n === null ? "—" : `${n}%`);
 
 export default function Safety() {
+  const can = useCan();
   const { me, setCompany } = useAuth();
   const ownDot = me?.company.dot_number ?? "";
   const [input, setInput] = useState(ownDot);
@@ -107,7 +108,7 @@ export default function Safety() {
       {report && (
         <div className={loading ? "is-loading" : ""}>
           {report.warning && <div className="notice">{report.warning}</div>}
-          {!report.is_mine && !ownDot && (
+          {!report.is_mine && !ownDot && can.admin && (
             <div className="scan-note save-dot">
               <p>Is this your company?</p>
               <button className="btn btn-primary btn-small" onClick={saveAsMine}>

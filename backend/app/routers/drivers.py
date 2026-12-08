@@ -10,7 +10,7 @@ from ..config import settings
 from ..database import get_db
 from ..models import Document, Driver, User
 from ..schemas import CdlScanOut, DriverIn, DriverOut
-from ..security import get_current_user
+from ..security import can_edit, get_current_user
 
 router = APIRouter(prefix="/api/drivers", tags=["drivers"])
 
@@ -27,7 +27,7 @@ def cdl_states(_: User = Depends(get_current_user)):
 async def scan_cdl_upload(
     file: UploadFile = File(...),
     state: str | None = Form(None),
-    _: User = Depends(get_current_user),
+    _: User = Depends(can_edit),
 ):
     """Read driver details from a CDL photo/PDF. Nothing is saved."""
     state = (state or "").strip().upper() or None
@@ -64,7 +64,7 @@ def list_drivers(user: User = Depends(get_current_user), db: Session = Depends(g
 
 
 @router.post("", response_model=DriverOut, status_code=status.HTTP_201_CREATED)
-def create_driver(data: DriverIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def create_driver(data: DriverIn, user: User = Depends(can_edit), db: Session = Depends(get_db)):
     driver = Driver(company_id=user.company_id, **data.model_dump())
     db.add(driver)
     db.flush()
@@ -75,7 +75,7 @@ def create_driver(data: DriverIn, user: User = Depends(get_current_user), db: Se
 
 @router.put("/{driver_id}", response_model=DriverOut)
 def update_driver(
-    driver_id: int, data: DriverIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    driver_id: int, data: DriverIn, user: User = Depends(can_edit), db: Session = Depends(get_db)
 ):
     driver = _get_owned(db, user, driver_id)
     for key, value in data.model_dump().items():
@@ -86,7 +86,7 @@ def update_driver(
 
 
 @router.delete("/{driver_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_driver(driver_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def delete_driver(driver_id: int, user: User = Depends(can_edit), db: Session = Depends(get_db)):
     driver = _get_owned(db, user, driver_id)
     # Keep the driver's documents, just unlink them.
     db.execute(update(Document).where(Document.driver_id == driver.id).values(driver_id=None))

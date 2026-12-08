@@ -12,7 +12,7 @@ from ..config import settings
 from ..database import get_db
 from ..models import Document, Driver, Truck, User
 from ..schemas import DOC_TYPES, DocumentOut
-from ..security import get_current_user
+from ..security import can_edit, get_current_user
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -63,7 +63,7 @@ async def upload_document(
     expiry_date: str | None = Form(None),
     driver_id: str | None = Form(None),
     truck_id: str | None = Form(None),
-    user: User = Depends(get_current_user),
+    user: User = Depends(can_edit),
     db: Session = Depends(get_db),
 ):
     if doc_type not in DOC_TYPES:
@@ -140,7 +140,7 @@ def download_document(doc_id: int, user: User = Depends(get_current_user), db: S
 
 
 @router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_document(doc_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def delete_document(doc_id: int, user: User = Depends(can_edit), db: Session = Depends(get_db)):
     doc = _get_owned(db, user, doc_id)
     path = (UPLOAD_ROOT / doc.file_path).resolve()
     log_action(db, user, "delete", "document", doc.id, f"Deleted {doc.title}")

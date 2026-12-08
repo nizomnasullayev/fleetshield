@@ -10,6 +10,7 @@ Simple safety & DOT compliance for trucking carriers: drivers, trucks, documents
 | Area | Features |
 |---|---|
 | Accounts | Sign up creates a company and its owner. Sign in uses a JWT token. Each company only sees its own data. |
+| Team | Invite people by email or a link, as **Admin**, **Editor** or **Viewer**. Change roles or remove people any time (see below) |
 | Drivers | CDL number/state/expiry, medical card expiry, hire date, active/inactive status. **Drop a CDL to fill the form** (see below) |
 | Trucks | Unit, VIN, make/model/year, plate, registration, annual inspection, insurance. **Drop a registration or IRP cab card to fill the form** (see below) |
 | Documents | **Drag & drop** one or many PDF/JPG/PNG files (max 10 MB each) anywhere on the page. Type is detected from the file name. Attach to a driver or truck, optional expiry date |
@@ -57,6 +58,20 @@ Email reminders are sent over SMTP, so any email provider works. Add the `SMTP_*
 3. In the app, open **Reminders** and click **Connect Telegram**. Then **Open in Telegram** (your own chat) or **Add to a group** (the whole safety team), and press **Start**. The page shows the chat when it's connected. Each link works once, for 30 minutes.
 
 The backend reads the bot's messages by polling Telegram, so no public URL or webhook is needed. Run only one backend process with the token (or set `TELEGRAM_POLLING=false` on the others): Telegram lets one process poll at a time. In a chat, `/stop` disconnects it; blocking the bot or removing it from a group does too. You can also remove a chat on the Reminders page. The token is a password for the bot: keep it out of git and logs.
+
+### Team and roles
+
+| Role | Can |
+|------|-----|
+| Owner | Everything. The person who signed up; can't be removed or changed. |
+| Admin | Everything: drivers, trucks, documents, the team, company profile, reminder settings. |
+| Editor | Add, update and remove drivers, trucks and documents; scan CDLs and cab cards. |
+| Viewer | See everything, change nothing. |
+
+- **Inviting:** on the **Team** page, enter an email and a role. If email is set up, the invite is emailed; you always get the link too, to send by text or Telegram. A link works once, for 7 days. **New link** makes a fresh one (the old one stops working). Only a hash of the link's token is stored.
+- **Joining:** the person opens the link, enters a name and password, and is signed in to your company. One email = one account = one company.
+- **Rules are checked by the backend** (`require_role` in `security.py`); the frontend only hides what a role can't use. A role change applies on the next request. A removed person is signed out right away; the activity log keeps their name.
+- Nobody can change their own role or remove themselves, so a company always keeps its owner.
 
 ### FMCSA lookup
 
@@ -120,9 +135,9 @@ backend/app/
   main.py          app setup, CORS, routers
   config.py        settings from .env
   database.py      SQLAlchemy engine/session
-  models.py        tables: companies, users, drivers, trucks, documents, fmcsa_cache, audit_logs
+  models.py        tables: companies, users, invites, drivers, trucks, documents, reminders, audit_logs, ...
   schemas.py       request/response shapes (Pydantic)
-  security.py      password hashing, JWT, current user
+  security.py      password hashing, JWT, current user, roles (require_role)
   audit.py         activity log helper
   fmcsa.py         FMCSA open-data download + safety report
   cdl_scan.py, cdl_ocr.py, cdl_states.py   CDL reading
@@ -130,7 +145,7 @@ backend/app/
   db_upgrade.py    adds new columns to existing tables (until Alembic)
   alerts.py        expiring/expired items (dashboard + reminders)
   reminders.py, mailer.py, telegram.py   daily reminders by email (SMTP) and Telegram (Bot API)
-  routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa, reminders
+  routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa, reminders, team
 
 frontend/src/
   main.tsx, App.tsx   entry + routes
@@ -138,12 +153,11 @@ frontend/src/
   api.ts, auth.tsx    API calls and login state
   styles.css          all styles
   components/         layout, modal, icons, expiry badge
-  pages/              Landing, AuthPages, Dashboard, Drivers, Trucks, Documents, Safety, Reminders, Activity
+  pages/              Landing, AuthPages, Dashboard, Drivers, Trucks, Documents, Safety, Reminders, Team, Activity
 ```
 
 ## Next steps (planned)
 
 1. Alembic migrations (replace auto-create of tables)
-2. Team members and roles
-3. SMS reminders, and reminders to drivers themselves
-4. AI assistant over fleet data
+2. SMS reminders, and reminders to drivers themselves
+3. AI assistant over fleet data

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { useCan } from "../auth";
 import { PageHeader } from "../components/AppLayout";
 import { BellIcon } from "../components/Icons";
 import type { Channel, ReminderRun, ReminderStatus, TelegramLink } from "../types";
@@ -28,6 +29,7 @@ function hourLabel(hour: number) {
 type Busy = "" | "save" | "test" | "send" | "link" | "tg-test" | `remove-${number}`;
 
 export default function Reminders() {
+  const can = useCan();
   const [status, setStatus] = useState<ReminderStatus | null>(null);
   const [history, setHistory] = useState<ReminderRun[]>([]);
   const [error, setError] = useState("");
@@ -213,75 +215,80 @@ export default function Reminders() {
           <section className="panel">
             <h2 className="panel-title">Settings</h2>
             <form className="form reminder-form" onSubmit={save}>
-              <label className="check switch">
-                <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-                Send reminders
-              </label>
+              {!can.admin && <p className="muted">Only admins can change reminder settings.</p>}
+              <fieldset className="contents" disabled={!can.admin}>
+                <label className="check switch">
+                  <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+                  Send reminders
+                </label>
 
-              <fieldset className="form-group" disabled={!enabled}>
-                <legend>Remind before expiry</legend>
-                <div className="day-options">
-                  {options.map((d) => (
-                    <label key={d} className={`day-chip ${days.includes(d) ? "on" : ""}`}>
-                      <input type="checkbox" checked={days.includes(d)} onChange={() => toggleDay(d)} />
-                      {d} day{d === 1 ? "" : "s"}
-                    </label>
-                  ))}
-                </div>
-                <small className="help">
-                  Also on the day it expires, then once a week for 8 weeks while it stays expired. Each reminder is
-                  sent once, in one daily message at {hourLabel(status.send_hour)}.
-                </small>
-              </fieldset>
+                <fieldset className="form-group" disabled={!enabled}>
+                  <legend>Remind before expiry</legend>
+                  <div className="day-options">
+                    {options.map((d) => (
+                      <label key={d} className={`day-chip ${days.includes(d) ? "on" : ""}`}>
+                        <input type="checkbox" checked={days.includes(d)} onChange={() => toggleDay(d)} />
+                        {d} day{d === 1 ? "" : "s"}
+                      </label>
+                    ))}
+                  </div>
+                  <small className="help">
+                    Also on the day it expires, then once a week for 8 weeks while it stays expired. Each reminder is
+                    sent once, in one daily message at {hourLabel(status.send_hour)}.
+                  </small>
+                </fieldset>
 
-              <fieldset className="form-group" disabled={!enabled}>
-                <legend>Email</legend>
-                {!status.email_configured && (
-                  <div className="notice">
-                    <strong>Email isn't set up yet.</strong> Add your email provider's SMTP settings to{" "}
-                    <code>backend/.env</code> (see the README) and restart the backend.
+                <fieldset className="form-group" disabled={!enabled}>
+                  <legend>Email</legend>
+                  {!status.email_configured && (
+                    <div className="notice">
+                      <strong>Email isn't set up yet.</strong> Add your email provider's SMTP settings to{" "}
+                      <code>backend/.env</code> (see the README) and restart the backend.
+                    </div>
+                  )}
+                  <label className="check switch">
+                    <input type="checkbox" checked={emailEnabled} onChange={(e) => setEmailEnabled(e.target.checked)} />
+                    Send email reminders
+                  </label>
+                  <label>
+                    Send to
+                    <input
+                      value={emails}
+                      onChange={(e) => setEmails(e.target.value)}
+                      placeholder={status.default_emails.join(", ")}
+                      disabled={!emailEnabled}
+                    />
+                    <small className="help">
+                      Separate addresses with commas. Leave empty to send to the account owner
+                      {status.default_emails.length > 1 ? "s" : ""}.
+                    </small>
+                  </label>
+                </fieldset>
+
+                {note && (
+                  <div className={`scan-note ${note.ok ? "scan-ok" : "scan-error"}`} role="status">
+                    <p>{note.text}</p>
                   </div>
                 )}
-                <label className="check switch">
-                  <input type="checkbox" checked={emailEnabled} onChange={(e) => setEmailEnabled(e.target.checked)} />
-                  Send email reminders
-                </label>
-                <label>
-                  Send to
-                  <input
-                    value={emails}
-                    onChange={(e) => setEmails(e.target.value)}
-                    placeholder={status.default_emails.join(", ")}
-                    disabled={!emailEnabled}
-                  />
-                  <small className="help">
-                    Separate addresses with commas. Leave empty to send to the account owner
-                    {status.default_emails.length > 1 ? "s" : ""}.
-                  </small>
-                </label>
+
+                {can.admin && (
+                  <div className="form-actions">
+                    <button className="btn btn-primary" disabled={busy !== ""}>
+                      {busy === "save" ? "Saving…" : "Save"}
+                    </button>
+                    <span className="spacer" />
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={testEmail}
+                      disabled={busy !== "" || !status.email_configured}
+                      title={status.email_configured ? `Sends to ${recipients}` : "Email isn't set up"}
+                    >
+                      {busy === "test" ? "Sending…" : "Send test email"}
+                    </button>
+                  </div>
+                )}
               </fieldset>
-
-              {note && (
-                <div className={`scan-note ${note.ok ? "scan-ok" : "scan-error"}`} role="status">
-                  <p>{note.text}</p>
-                </div>
-              )}
-
-              <div className="form-actions">
-                <button className="btn btn-primary" disabled={busy !== ""}>
-                  {busy === "save" ? "Saving…" : "Save"}
-                </button>
-                <span className="spacer" />
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={testEmail}
-                  disabled={busy !== "" || !status.email_configured}
-                  title={status.email_configured ? `Sends to ${recipients}` : "Email isn't set up"}
-                >
-                  {busy === "test" ? "Sending…" : "Send test email"}
-                </button>
-              </div>
             </form>
           </section>
 
@@ -315,14 +322,16 @@ export default function Reminders() {
                             })}
                           </small>
                         </div>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => removeChat(c.id, c.title)}
-                          disabled={busy !== ""}
-                        >
-                          {busy === `remove-${c.id}` ? "Removing…" : "Remove"}
-                        </button>
+                        {can.admin && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            onClick={() => removeChat(c.id, c.title)}
+                            disabled={busy !== ""}
+                          >
+                            {busy === `remove-${c.id}` ? "Removing…" : "Remove"}
+                          </button>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -354,22 +363,24 @@ export default function Reminders() {
                   </div>
                 )}
 
-                <div className="form-actions">
-                  {!link && (
-                    <button type="button" className="btn btn-primary" onClick={connect} disabled={busy !== ""}>
-                      {busy === "link" ? "Getting link…" : tg.chats.length ? "Connect another chat" : "Connect Telegram"}
+                {can.admin && (
+                  <div className="form-actions">
+                    {!link && (
+                      <button type="button" className="btn btn-primary" onClick={connect} disabled={busy !== ""}>
+                        {busy === "link" ? "Getting link…" : tg.chats.length ? "Connect another chat" : "Connect Telegram"}
+                      </button>
+                    )}
+                    <span className="spacer" />
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={testTelegram}
+                      disabled={busy !== "" || tg.chats.length === 0}
+                    >
+                      {busy === "tg-test" ? "Sending…" : "Send test message"}
                     </button>
-                  )}
-                  <span className="spacer" />
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={testTelegram}
-                    disabled={busy !== "" || tg.chats.length === 0}
-                  >
-                    {busy === "tg-test" ? "Sending…" : "Send test message"}
-                  </button>
-                </div>
+                  </div>
+                )}
               </>
             )}
           </section>
@@ -409,13 +420,15 @@ export default function Reminders() {
                   </li>
                 ))}
               </ul>
-              <button
-                className="btn btn-primary btn-block send-now"
-                onClick={sendNow}
-                disabled={busy !== "" || ready.length === 0}
-              >
-                {busy === "send" ? "Sending…" : "Send these now"}
-              </button>
+              {can.admin && (
+                <button
+                  className="btn btn-primary btn-block send-now"
+                  onClick={sendNow}
+                  disabled={busy !== "" || ready.length === 0}
+                >
+                  {busy === "send" ? "Sending…" : "Send these now"}
+                </button>
+              )}
             </>
           )}
           <p className="muted small-note">

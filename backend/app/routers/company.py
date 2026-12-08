@@ -5,13 +5,13 @@ from ..audit import log_action
 from ..database import get_db
 from ..models import Company, User
 from ..schemas import CompanyIn, CompanyOut
-from ..security import get_current_user
+from ..security import is_admin
 
 router = APIRouter(prefix="/api/company", tags=["company"])
 
 
 @router.put("", response_model=CompanyOut)
-def update_company(data: CompanyIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def update_company(data: CompanyIn, user: User = Depends(is_admin), db: Session = Depends(get_db)):
     company = db.get(Company, user.company_id)
     changes = []
     for field in ("name", "dot_number", "mc_number"):

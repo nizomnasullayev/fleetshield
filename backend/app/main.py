@@ -9,7 +9,7 @@ from . import cdl_ocr, models  # noqa: F401  (models registers tables on Base.me
 from .config import settings
 from .database import Base, engine
 from .db_upgrade import add_missing_columns, move_old_reminder_records
-from .routers import auth, company, dashboard, documents, drivers, fmcsa, reminders, trucks
+from .routers import auth, company, dashboard, documents, drivers, fmcsa, reminders, team, trucks
 from .reminders import start_scheduler, stop_scheduler
 
 log = logging.getLogger("fleetshield")
@@ -53,6 +53,7 @@ app.include_router(dashboard.router)
 app.include_router(company.router)
 app.include_router(fmcsa.router)
 app.include_router(reminders.router)
+app.include_router(team.router)
 
 
 @app.get("/api/health")

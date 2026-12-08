@@ -10,7 +10,7 @@ from ..database import get_db
 from ..models import Company, ReminderRun, TelegramChat, User
 from ..schemas import (ReminderRunOut, ReminderSettings, ReminderStatusOut, TelegramChatOut, TelegramLinkOut,
                        TelegramStatus)
-from ..security import get_current_user
+from ..security import get_current_user, is_admin
 
 router = APIRouter(prefix="/api/reminders", tags=["reminders"])
 
@@ -36,7 +36,7 @@ def get_reminders(user: User = Depends(get_current_user), db: Session = Depends(
 
 
 @router.put("", response_model=ReminderStatusOut)
-def save_reminders(data: ReminderSettings, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def save_reminders(data: ReminderSettings, user: User = Depends(is_admin), db: Session = Depends(get_db)):
     company = db.get(Company, user.company_id)
     reminders.save_settings(company, data)
     state = "on" if data.enabled else "off"
@@ -48,7 +48,7 @@ def save_reminders(data: ReminderSettings, user: User = Depends(get_current_user
 
 
 @router.post("/send-now", response_model=list[ReminderRunOut])
-async def send_now(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def send_now(user: User = Depends(is_admin), db: Session = Depends(get_db)):
     """Send everything pending right away on every connected channel (doesn't wait for the daily run)."""
     company = db.get(Company, user.company_id)
     if not reminders.active_channels(db, company):
@@ -61,7 +61,7 @@ async def send_now(user: User = Depends(get_current_user), db: Session = Depends
 
 
 @router.post("/test", response_model=ReminderRunOut)
-async def send_test(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def send_test(user: User = Depends(is_admin), db: Session = Depends(get_db)):
     """Send a test email to the reminder recipients."""
     if not settings.smtp_configured:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Email isn't set up yet. Add the SMTP settings to backend/.env.")
@@ -81,7 +81,7 @@ def _need_telegram():
 
 
 @router.post("/telegram/link", response_model=TelegramLinkOut)
-async def telegram_link(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def telegram_link(user: User = Depends(is_admin), db: Session = Depends(get_db)):
     """A one-time link that connects a Telegram chat (private or group) to this company."""
     _need_telegram()
     name = await run_in_threadpool(telegram.bot_username)
@@ -96,7 +96,7 @@ async def telegram_link(user: User = Depends(get_current_user), db: Session = De
 
 
 @router.delete("/telegram/chats/{chat_id}", status_code=status.HTTP_204_NO_CONTENT)
-def telegram_disconnect(chat_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def telegram_disconnect(chat_id: int, user: User = Depends(is_admin), db: Session = Depends(get_db)):
     chat = db.get(TelegramChat, chat_id)
     if not chat or chat.company_id != user.company_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found")
@@ -106,7 +106,7 @@ def telegram_disconnect(chat_id: int, user: User = Depends(get_current_user), db
 
 
 @router.post("/telegram/test", response_model=ReminderRunOut)
-async def telegram_test(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def telegram_test(user: User = Depends(is_admin), db: Session = Depends(get_db)):
     _need_telegram()
     company = db.get(Company, user.company_id)
     if not reminders.telegram_chats(db, company.id):

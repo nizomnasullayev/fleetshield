@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "../api";
+import { useCan } from "../auth";
 import { PageHeader } from "../components/AppLayout";
 import DropZone, { checkFiles } from "../components/DropZone";
 import Expiry from "../components/Expiry";
@@ -10,6 +11,7 @@ import { fillInputs, formValues } from "../utils";
 import { Legend } from "./Drivers";
 
 export default function Trucks() {
+  const can = useCan();
   const [trucks, setTrucks] = useState<Truck[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -35,9 +37,11 @@ export default function Trucks() {
         title="Trucks"
         subtitle="Registration, annual inspection and insurance for every unit."
         action={
-          <button className="btn btn-primary" onClick={() => setEditing("new")}>
-            Add truck
-          </button>
+          can.edit && (
+            <button className="btn btn-primary" onClick={() => setEditing("new")}>
+              Add truck
+            </button>
+          )
         }
       />
       {error && <div className="form-error">{error}</div>}
@@ -126,6 +130,7 @@ const SOURCE_LABEL: Record<RegistrationScan["source"], string> = {
 };
 
 function TruckForm({ truck, onClose, onSaved }: { truck: Truck | null; onClose: () => void; onSaved: () => void }) {
+  const readOnly = !useCan().edit; // viewers can look, not change
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
@@ -224,113 +229,119 @@ function TruckForm({ truck, onClose, onSaved }: { truck: Truck | null; onClose: 
   const v = (k: keyof Truck) => String(truck?.[k] ?? "");
 
   return (
-    <Modal title={truck ? `Edit truck #${truck.unit_number}` : "Add truck"} onClose={onClose}>
+    <Modal title={readOnly ? `Truck #${truck?.unit_number}` : truck ? `Edit truck #${truck.unit_number}` : "Add truck"} onClose={onClose}>
       <form className="form" onSubmit={submit} ref={formRef}>
-        <div className="cdl-scan">
-          <div className="cdl-scan-head">
-            <span className="cdl-scan-step">Fill from a registration or cab card</span>
-          </div>
-          <DropZone
-            compact
-            busy={scanning}
-            onFiles={scanRegistration}
-            icon={<TruckIcon size={26} />}
-            title={scanning ? "Reading the registration… this can take a few seconds" : "Drop the registration or cab card here"}
-            hint="The PDF from the state works best. Photos: sharp, straight on, no glare."
-          />
-        </div>
-        {scanNote && (
-          <div className={`scan-note ${scanNote.ok ? "scan-ok" : "scan-error"}`} role="status">
-            <p>{scanNote.text}</p>
-            {scanNote.warnings?.map((w) => (
-              <p key={w} className="scan-warning">
-                {w}
-              </p>
-            ))}
-            {scanNote.ok && regFile && (
-              <label className="check">
-                <input type="checkbox" checked={keepReg} onChange={(e) => setKeepReg(e.target.checked)} />
-                Save this file to the truck's documents
-              </label>
-            )}
+        {!readOnly && (
+          <div className="cdl-scan">
+            <div className="cdl-scan-head">
+              <span className="cdl-scan-step">Fill from a registration or cab card</span>
+            </div>
+            <DropZone
+              compact
+              busy={scanning}
+              onFiles={scanRegistration}
+              icon={<TruckIcon size={26} />}
+              title={scanning ? "Reading the registration… this can take a few seconds" : "Drop the registration or cab card here"}
+              hint="The PDF from the state works best. Photos: sharp, straight on, no glare."
+            />
           </div>
         )}
-        <div className="form-row">
-          <label>
-            Unit number
-            <input name="unit_number" defaultValue={v("unit_number")} required autoFocus />
-          </label>
-          <label>
-            <span>
-              VIN{" "}
-              {vinCheck !== null && (
-                <span className={`vin-note ${vinCheck ? "ok" : "bad"}`}>
-                  {vinCheck ? "· check digit OK" : "· check this VIN"}
-                </span>
+        <fieldset className="contents" disabled={readOnly}>
+          {scanNote && (
+            <div className={`scan-note ${scanNote.ok ? "scan-ok" : "scan-error"}`} role="status">
+              <p>{scanNote.text}</p>
+              {scanNote.warnings?.map((w) => (
+                <p key={w} className="scan-warning">
+                  {w}
+                </p>
+              ))}
+              {scanNote.ok && regFile && (
+                <label className="check">
+                  <input type="checkbox" checked={keepReg} onChange={(e) => setKeepReg(e.target.checked)} />
+                  Save this file to the truck's documents
+                </label>
               )}
-            </span>
-            <input name="vin" maxLength={17} defaultValue={v("vin")} onInput={() => setVinCheck(null)} />
-          </label>
-        </div>
-        <div className="form-row three">
+            </div>
+          )}
+          <div className="form-row">
+            <label>
+              Unit number
+              <input name="unit_number" defaultValue={v("unit_number")} required autoFocus />
+            </label>
+            <label>
+              <span>
+                VIN{" "}
+                {vinCheck !== null && (
+                  <span className={`vin-note ${vinCheck ? "ok" : "bad"}`}>
+                    {vinCheck ? "· check digit OK" : "· check this VIN"}
+                  </span>
+                )}
+              </span>
+              <input name="vin" maxLength={17} defaultValue={v("vin")} onInput={() => setVinCheck(null)} />
+            </label>
+          </div>
+          <div className="form-row three">
+            <label>
+              Year
+              <input name="year" type="number" min={1950} max={2100} defaultValue={v("year")} />
+            </label>
+            <label>
+              Make
+              <input name="make" placeholder="Freightliner" defaultValue={v("make")} />
+            </label>
+            <label>
+              Model
+              <input name="model" placeholder="Cascadia" defaultValue={v("model")} />
+            </label>
+          </div>
+          <div className="form-row">
+            <label>
+              Plate number
+              <input name="plate_number" defaultValue={v("plate_number")} />
+            </label>
+            <label className="narrow">
+              State
+              <input name="plate_state" maxLength={2} placeholder="TX" defaultValue={v("plate_state")} />
+            </label>
+          </div>
+          <div className="form-row three">
+            <label>
+              Registration expires
+              <input name="registration_expiry" type="date" defaultValue={v("registration_expiry")} />
+            </label>
+            <label>
+              Annual inspection due
+              <input name="annual_inspection_due" type="date" defaultValue={v("annual_inspection_due")} />
+            </label>
+            <label>
+              Insurance expires
+              <input name="insurance_expiry" type="date" defaultValue={v("insurance_expiry")} />
+            </label>
+          </div>
           <label>
-            Year
-            <input name="year" type="number" min={1950} max={2100} defaultValue={v("year")} />
+            Status
+            <select name="status" defaultValue={truck?.status ?? "active"}>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
           </label>
-          <label>
-            Make
-            <input name="make" placeholder="Freightliner" defaultValue={v("make")} />
-          </label>
-          <label>
-            Model
-            <input name="model" placeholder="Cascadia" defaultValue={v("model")} />
-          </label>
-        </div>
-        <div className="form-row">
-          <label>
-            Plate number
-            <input name="plate_number" defaultValue={v("plate_number")} />
-          </label>
-          <label className="narrow">
-            State
-            <input name="plate_state" maxLength={2} placeholder="TX" defaultValue={v("plate_state")} />
-          </label>
-        </div>
-        <div className="form-row three">
-          <label>
-            Registration expires
-            <input name="registration_expiry" type="date" defaultValue={v("registration_expiry")} />
-          </label>
-          <label>
-            Annual inspection due
-            <input name="annual_inspection_due" type="date" defaultValue={v("annual_inspection_due")} />
-          </label>
-          <label>
-            Insurance expires
-            <input name="insurance_expiry" type="date" defaultValue={v("insurance_expiry")} />
-          </label>
-        </div>
-        <label>
-          Status
-          <select name="status" defaultValue={truck?.status ?? "active"}>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-          </select>
-        </label>
+        </fieldset>
         {error && <div className="form-error">{error}</div>}
         <div className="form-actions">
-          {truck && (
+          {truck && !readOnly && (
             <button type="button" className="btn btn-danger-ghost" onClick={remove} disabled={busy}>
               Remove
             </button>
           )}
           <span className="spacer" />
           <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Cancel
+            {readOnly ? "Close" : "Cancel"}
           </button>
-          <button className="btn btn-primary" disabled={busy}>
-            {busy ? "Saving…" : "Save"}
-          </button>
+          {!readOnly && (
+            <button className="btn btn-primary" disabled={busy}>
+              {busy ? "Saving…" : "Save"}
+            </button>
+          )}
         </div>
       </form>
     </Modal>

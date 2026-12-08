@@ -50,3 +50,32 @@ def get_current_user(
     if user is None:
         raise unauthorized
     return user
+
+
+# ---------- Roles ----------
+# owner:  everything, and can't be removed. One per company (the person who signed up).
+# admin:  everything except changing the owner: team, company profile, reminder settings.
+# editor: add, edit and delete drivers, trucks and documents.
+# viewer: read only.
+ROLES = ("owner", "admin", "editor", "viewer")
+_RANK = {role: i for i, role in enumerate(reversed(ROLES))}  # viewer 0 ... owner 3
+
+
+def has_role(user: User, role: str) -> bool:
+    return _RANK.get(user.role, 0) >= _RANK[role]
+
+
+def require_role(role: str):
+    """Dependency: the signed-in user, if they have at least this role (403 otherwise)."""
+
+    def check(user: User = Depends(get_current_user)) -> User:
+        if not has_role(user, role):
+            need = {"admin": "an admin", "editor": "an editor or admin", "owner": "the owner"}.get(role, role)
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Only {need} can do this. Ask your account owner.")
+        return user
+
+    return check
+
+
+can_edit = require_role("editor")
+is_admin = require_role("admin")

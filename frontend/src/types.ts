@@ -1,8 +1,10 @@
+export type Role = "owner" | "admin" | "editor" | "viewer";
+
 export interface User {
   id: number;
   email: string;
   full_name: string;
-  role: string;
+  role: Role;
 }
 
 export interface Company {
@@ -275,4 +277,40 @@ export interface ReminderRun {
   recipients: string;
   detail: string;
   created_at: string;
+}
+
+// ---------- Team ----------
+
+export interface Member extends User {
+  last_login_at: string | null;
+  created_at: string;
+}
+
+export interface Invite {
+  id: number;
+  email: string;
+  role: Role;
+  invited_by_name: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface Team {
+  members: Member[];
+  invites: Invite[];
+  email_configured: boolean;
+}
+
+export interface InviteCreated {
+  invite: Invite;
+  link: string;
+  emailed: boolean;
+  email_error: string | null;
+}
+
+export interface InviteInfo {
+  company_name: string;
+  email: string;
+  role: Role;
+  invited_by_name: string;
 }

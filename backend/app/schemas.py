@@ -75,6 +75,69 @@ class TokenOut(MeOut):
     access_token: str
 
 
+# ---------- Team ----------
+
+TeamRole = Literal["admin", "editor", "viewer"]  # roles that can be given; "owner" is the account creator
+
+
+class MemberOut(ORM):
+    id: int
+    email: str
+    full_name: str
+    role: str
+    last_login_at: datetime | None
+    created_at: datetime
+
+
+class InviteOut(ORM):
+    id: int
+    email: str
+    role: str
+    invited_by_name: str
+    expires_at: datetime
+    created_at: datetime
+
+
+class TeamOut(BaseModel):
+    members: list[MemberOut]
+    invites: list[InviteOut]  # pending; only shown to admins
+    email_configured: bool  # whether invites can be emailed (otherwise share the link)
+
+
+class InviteIn(BaseModel):
+    email: str = Field(min_length=5, max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    role: TeamRole = "editor"
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def lower_email(cls, v: str) -> str:
+        return v.strip().lower() if isinstance(v, str) else v
+
+
+class InviteCreatedOut(BaseModel):
+    invite: InviteOut
+    link: str  # shown once: only a hash of the token is stored
+    emailed: bool
+    email_error: str | None = None
+
+
+class RoleIn(BaseModel):
+    role: TeamRole
+
+
+class InviteInfoOut(BaseModel):
+    company_name: str
+    email: str
+    role: str
+    invited_by_name: str
+
+
+class AcceptInviteIn(BaseModel):
+    token: str = Field(min_length=10, max_length=100)
+    full_name: str = Field(min_length=2, max_length=200)
+    password: str = Field(min_length=8, max_length=72)
+
+
 # ---------- Drivers ----------
 
 class DriverIn(BaseModel):

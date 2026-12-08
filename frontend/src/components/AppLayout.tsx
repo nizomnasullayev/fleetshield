@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { useAuth } from "../auth";
+import { ROLE_LABEL, useAuth } from "../auth";
 import { Link, navigate } from "../router";
-import { BellIcon, ChartIcon, ClipboardIcon, FileIcon, ListIcon, LogoutIcon, ShieldIcon, TruckIcon, UserIcon } from "./Icons";
+import { BellIcon, ChartIcon, ClipboardIcon, FileIcon, ListIcon, LogoutIcon, ShieldIcon, TeamIcon, TruckIcon, UserIcon } from "./Icons";
 
 const NAV = [
   { to: "/app", label: "Dashboard", icon: ChartIcon },
@@ -10,6 +10,7 @@ const NAV = [
   { to: "/app/documents", label: "Documents", icon: FileIcon },
   { to: "/app/safety", label: "Safety (FMCSA)", icon: ClipboardIcon },
   { to: "/app/reminders", label: "Reminders", icon: BellIcon },
+  { to: "/app/team", label: "Team", icon: TeamIcon },
   { to: "/app/activity", label: "Activity", icon: ListIcon },
 ];
 
@@ -44,6 +45,11 @@ export default function AppLayout({ path, children }: { path: string; children: 
             <small>
               {me?.company.dot_number ? `DOT ${me.company.dot_number}` : me?.user.email}
             </small>
+            {me && (
+              <small className="side-user">
+                {me.user.full_name} · {ROLE_LABEL[me.user.role]}
+              </small>
+            )}
           </div>
           <button type="button" className="side-logout" onClick={signOut}>
             <LogoutIcon size={18} />

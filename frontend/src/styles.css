@@ -2593,6 +2593,142 @@ fieldset:disabled .day-chip {
   border-left-color: var(--green);
 }
 
+/* ---------- Team ---------- */
+
+.team-grid {
+  grid-template-columns: 1.15fr 1fr;
+  margin-bottom: 24px;
+}
+
+.invite-form {
+  margin-top: 0;
+}
+
+.invite-form .narrow-role {
+  flex: 0 0 150px;
+}
+
+.invite-result {
+  position: relative;
+  padding: 12px 14px 14px 16px;
+  background: var(--green-light);
+  border: 1px solid #cdeedd;
+}
+
+/* the green bar on the left */
+.invite-result::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--green);
+}
+
+.invite-result p {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.copy-row {
+  display: flex;
+  gap: 8px;
+}
+
+.copy-row input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  background: var(--white);
+}
+
+.role-list {
+  margin: 0;
+}
+
+.role-list > div {
+  display: grid;
+  grid-template-columns: 82px 1fr;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.role-list > div:last-child {
+  border-bottom: 0;
+}
+
+.role-list dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.role-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-left: 2px solid currentColor;
+}
+
+.role-owner {
+  color: #7a4fc4;
+  background: #f2ecfb;
+}
+
+.role-admin {
+  color: var(--green-dark);
+  background: var(--green-light);
+}
+
+.role-editor {
+  color: #2a6cb3;
+  background: #e8f1fb;
+}
+
+.role-viewer {
+  color: #5d6873;
+  background: #eef1f4;
+}
+
+.role-select {
+  width: auto;
+  padding: 6px 30px 6px 10px;
+  font-size: 13px;
+}
+
+.you {
+  margin-left: 8px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.team-note {
+  margin-bottom: 18px;
+}
+
+.invites-title {
+  margin-top: 30px;
+}
+
+.company .side-user {
+  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+/* A fieldset that only disables its fields (read-only forms), without changing the layout */
+fieldset.contents {
+  display: contents;
+}
+
 /* =========================================================
    Responsive
    ========================================================= */
@@ -2620,7 +2756,8 @@ fieldset:disabled .day-chip {
     border-bottom: 0;
   }
   .dash-grid,
-  .reminders-grid {
+  .reminders-grid,
+  .team-grid {
     grid-template-columns: 1fr;
   }
 }
