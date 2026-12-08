@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me"
     jwt_expire_minutes: int = 60 * 24
     upload_dir: str = "uploads"
+    auto_migrate: bool = True  # apply database migrations when the backend starts
     cors_origins: str = "http://localhost:5173"
     alert_window_days: int = 30
     max_upload_mb: int = 10

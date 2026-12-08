@@ -250,20 +250,6 @@ def test_driver_address_saved(client, auth):
     assert (res.json()["address_state"], res.json()["address_zip"]) == ("TX", "78701")
 
 
-def test_old_database_gets_new_columns(tmp_path):
-    from sqlalchemy import create_engine, inspect, text
-
-    from app.db_upgrade import add_missing_columns
-
-    engine = create_engine(f"sqlite:///{tmp_path}/old.db")
-    with engine.begin() as conn:  # a drivers table from before the address fields existed
-        conn.execute(text("CREATE TABLE drivers (id INTEGER PRIMARY KEY, company_id INTEGER, first_name TEXT, "
-                          "last_name TEXT, status TEXT, created_at TIMESTAMP)"))
-    add_missing_columns(engine)
-    columns = {c["name"] for c in inspect(engine).get_columns("drivers")}
-    assert {"address_street", "address_city", "address_state", "address_zip", "cdl_number"} <= columns
-
-
 def test_address_split_into_pieces():
     """OCR returns one printed line as several pieces on the same row (Louisiana card)."""
     from app.cdl_ocr import Line, _pick_address

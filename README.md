@@ -86,6 +86,23 @@ The Safety page reads FMCSA's public open data from data.transportation.gov (no 
 
 Results are cached in the `fmcsa_cache` table for `FMCSA_CACHE_HOURS` (12 by default). The SMS inspection files are updated about once a month, so the newest inspections can be missing for a few weeks. Without a token the portal sometimes limits requests (HTTP 429). A free Socrata app token in `SOCRATA_APP_TOKEN` raises that limit.
 
+## Database migrations
+
+Tables are created and changed by [Alembic](https://alembic.sqlalchemy.org) migrations in `backend/migrations/versions/`. The backend applies any new ones when it starts (`AUTO_MIGRATE=true`, the default), so usually there's nothing to run by hand. A database made before migrations existed is adopted automatically: it is marked as the baseline (`0001`) instead of being created again.
+
+After changing `app/models.py`, create a migration and check it:
+
+```powershell
+cd backend
+.venv\Scriptsctivate
+alembic revision --autogenerate -m "add trailer table"   # writes migrations/versions/<date>_<id>_add_trailer_table.py
+# Read the new file. Autogenerate can't tell a rename from drop+add, and new NOT NULL columns
+# on tables that have rows need a server_default or a data step.
+alembic upgrade head        # or just restart the backend
+```
+
+Other commands: `alembic current` (where the database is), `alembic history`, `alembic downgrade -1` (undo the last one). If the models and the database ever differ, the backend logs a warning at startup with the command to run. The tests check that the migrations build exactly the database the models describe.
+
 ## Tests
 
 ```powershell
@@ -142,10 +159,12 @@ backend/app/
   fmcsa.py         FMCSA open-data download + safety report
   cdl_scan.py, cdl_ocr.py, cdl_states.py   CDL reading
   vehicle_scan.py  registration / cab card reading
-  db_upgrade.py    adds new columns to existing tables (until Alembic)
+  migrate.py       runs the database migrations at startup
   alerts.py        expiring/expired items (dashboard + reminders)
   reminders.py, mailer.py, telegram.py   daily reminders by email (SMTP) and Telegram (Bot API)
   routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa, reminders, team
+
+backend/migrations/versions/   database migrations (Alembic), one file per change
 
 frontend/src/
   main.tsx, App.tsx   entry + routes
@@ -158,6 +177,5 @@ frontend/src/
 
 ## Next steps (planned)
 
-1. Alembic migrations (replace auto-create of tables)
-2. SMS reminders, and reminders to drivers themselves
-3. AI assistant over fleet data
+1. SMS reminders, and reminders to drivers themselves
+2. AI assistant over fleet data
