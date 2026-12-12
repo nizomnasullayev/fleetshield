@@ -140,6 +140,9 @@ class AcceptInviteIn(BaseModel):
 
 # ---------- Drivers ----------
 
+DriverStatus = Literal["active", "inactive", "terminated"]
+ChecklistStatus = Literal["waiting", "done", "na"]  # missing (None) = not started
+
 class DriverIn(BaseModel):
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
@@ -154,11 +157,22 @@ class DriverIn(BaseModel):
     cdl_expiry: date | None = None
     medical_card_expiry: date | None = None
     hire_date: date | None = None
-    status: Literal["active", "inactive"] = "active"
+    date_of_birth: date | None = None
+    truck_id: int | None = None
+    status: DriverStatus = "active"
+    termination_date: date | None = None
+    paperwork_status: ChecklistStatus | None = None
+    drug_test_status: ChecklistStatus | None = None
+    clearinghouse_status: ChecklistStatus | None = None
+    mvr_status: ChecklistStatus | None = None
+    clearinghouse_date: date | None = None
+    mvr_date: date | None = None
 
     _clean = field_validator(
         "phone", "email", "address_street", "address_city", "address_state", "address_zip",
-        "cdl_number", "cdl_state", "cdl_expiry", "medical_card_expiry", "hire_date", mode="before",
+        "cdl_number", "cdl_state", "cdl_expiry", "medical_card_expiry", "hire_date", "date_of_birth",
+        "truck_id", "termination_date", "paperwork_status", "drug_test_status", "clearinghouse_status",
+        "mvr_status", "clearinghouse_date", "mvr_date", mode="before",
     )(_blank_to_none)
 
     @field_validator("address_state", "cdl_state")
@@ -189,6 +203,28 @@ class CdlScanOut(BaseModel):
 
 # ---------- Trucks ----------
 
+# State permits and accounts a truck can have, in the order they are shown.
+PERMIT_LABELS = {
+    "ifta": "IFTA decals",
+    "ny_hut": "NY HUT",
+    "kyu": "KYU",
+    "nm": "NM permit",
+    "or": "Oregon permit",
+    "ct": "CT highway fee",
+    "carb": "CARB",
+    "prepass": "PrePass",
+}
+PermitKind = Literal["ifta", "ny_hut", "kyu", "nm", "or", "ct", "carb", "prepass"]
+
+
+class PermitIn(ORM):
+    kind: PermitKind
+    number: str | None = Field(default=None, max_length=60)
+    expiry: date | None = None
+
+    _clean = field_validator("number", "expiry", mode="before")(_blank_to_none)
+
+
 class TruckIn(BaseModel):
     unit_number: str = Field(min_length=1, max_length=40)
     vin: str | None = Field(default=None, max_length=17)
@@ -201,11 +237,20 @@ class TruckIn(BaseModel):
     annual_inspection_due: date | None = None
     insurance_expiry: date | None = None
     status: Literal["active", "inactive"] = "active"
+    permits: list[PermitIn] = Field(default_factory=list, max_length=len(PERMIT_LABELS))
 
     _clean = field_validator(
         "vin", "make", "model", "year", "plate_number", "plate_state",
         "registration_expiry", "annual_inspection_due", "insurance_expiry", mode="before",
     )(_blank_to_none)
+
+    @field_validator("permits")
+    @classmethod
+    def one_per_kind(cls, v: list[PermitIn]) -> list[PermitIn]:
+        kinds = [p.kind for p in v]
+        if len(kinds) != len(set(kinds)):
+            raise ValueError("Each permit can be listed only once")
+        return v
 
 
 class TruckOut(ORM, TruckIn):
@@ -225,6 +270,94 @@ class RegistrationScanOut(BaseModel):
     plate_state: str | None = None
     registration_expiry: date | None = None
     warnings: list[str] = []
+
+
+# ---------- Import from Excel / CSV ----------
+# Every field is optional: an import only changes what the file has a value for.
+
+class ImportDriver(BaseModel):
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=255)
+    cdl_number: str | None = Field(default=None, max_length=40)
+    cdl_state: str | None = Field(default=None, min_length=2, max_length=2)
+    cdl_expiry: date | None = None
+    medical_card_expiry: date | None = None
+    hire_date: date | None = None
+    date_of_birth: date | None = None
+    termination_date: date | None = None
+    status: DriverStatus | None = None
+    paperwork_status: ChecklistStatus | None = None
+    drug_test_status: ChecklistStatus | None = None
+    clearinghouse_status: ChecklistStatus | None = None
+    mvr_status: ChecklistStatus | None = None
+    clearinghouse_date: date | None = None
+    mvr_date: date | None = None
+
+
+class ImportTruck(BaseModel):
+    unit_number: str = Field(min_length=1, max_length=40)
+    vin: str | None = Field(default=None, min_length=17, max_length=17)
+    make: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=60)
+    year: int | None = Field(default=None, ge=1950, le=2100)
+    plate_number: str | None = Field(default=None, max_length=20)
+    plate_state: str | None = Field(default=None, min_length=2, max_length=2)
+    registration_expiry: date | None = None
+    annual_inspection_due: date | None = None
+    insurance_expiry: date | None = None
+
+
+class ImportPermit(BaseModel):
+    have: bool  # False: the truck doesn't have it (an existing one is removed)
+    number: str | None = Field(default=None, max_length=60)
+    expiry: date | None = None
+
+
+class ImportRow(BaseModel):
+    driver: ImportDriver | None = None
+    truck: ImportTruck | None = None
+    permits: dict[PermitKind, ImportPermit] = Field(default_factory=dict)
+
+
+class PreviewRow(ImportRow):
+    sheet: str
+    row: int  # row number in the sheet, as the spreadsheet shows it
+    issues: list[str] = []
+    ok: bool = True  # False: can't be imported as it is (e.g. a driver with one name)
+    driver_action: Literal["new", "update"] | None = None
+    truck_action: Literal["new", "update"] | None = None
+
+
+class ImportColumn(BaseModel):
+    header: str
+    field: str
+    label: str
+
+
+class ImportSheet(BaseModel):
+    name: str
+    used: bool  # False: no header row with drivers or trucks was found
+    status: DriverStatus | None  # drivers on a "Terminated" sheet are imported as terminated
+    columns: list[ImportColumn]
+    ignored: list[str]  # headers we didn't recognise
+
+
+class ImportPreviewOut(BaseModel):
+    sheets: list[ImportSheet]
+    rows: list[PreviewRow]
+
+
+class ImportCommitIn(BaseModel):
+    rows: list[ImportRow] = Field(min_length=1, max_length=2000)
+
+
+class ImportResultOut(BaseModel):
+    drivers_added: int
+    drivers_updated: int
+    trucks_added: int
+    trucks_updated: int
 
 
 # ---------- Documents ----------

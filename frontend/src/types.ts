@@ -34,8 +34,21 @@ export interface Driver {
   cdl_expiry: string | null;
   medical_card_expiry: string | null;
   hire_date: string | null;
-  status: "active" | "inactive";
+  date_of_birth: string | null;
+  truck_id: number | null;
+  status: DriverStatus;
+  termination_date: string | null;
+  paperwork_status: ChecklistStatus | null;
+  drug_test_status: ChecklistStatus | null;
+  clearinghouse_status: ChecklistStatus | null;
+  mvr_status: ChecklistStatus | null;
+  clearinghouse_date: string | null;
+  mvr_date: string | null;
 }
+
+export type DriverStatus = "active" | "inactive" | "terminated";
+/** Hiring checklist item. null = not started. */
+export type ChecklistStatus = "waiting" | "done" | "na";
 
 export interface CdlScan {
   source: "barcode" | "ocr" | "ai";
@@ -65,6 +78,16 @@ export interface Truck {
   annual_inspection_due: string | null;
   insurance_expiry: string | null;
   status: "active" | "inactive";
+  permits: Permit[];
+}
+
+export type PermitKind = "ifta" | "ny_hut" | "kyu" | "nm" | "or" | "ct" | "carb" | "prepass";
+
+/** A state permit or account the truck has. Not in the list = doesn't have it. */
+export interface Permit {
+  kind: PermitKind;
+  number: string | null;
+  expiry: string | null;
 }
 
 export interface RegistrationScan {
@@ -313,4 +336,47 @@ export interface InviteInfo {
   email: string;
   role: Role;
   invited_by_name: string;
+}
+
+// ---------- Import from Excel / CSV ----------
+
+export interface ImportPermit {
+  have: boolean;
+  number: string | null;
+  expiry: string | null;
+}
+
+export interface ImportRow {
+  driver: (Partial<Driver> & { first_name: string; last_name: string }) | null;
+  truck: (Partial<Truck> & { unit_number: string }) | null;
+  permits: Partial<Record<PermitKind, ImportPermit>>;
+}
+
+export interface PreviewRow extends ImportRow {
+  sheet: string;
+  row: number;
+  issues: string[];
+  ok: boolean;
+  driver_action: "new" | "update" | null;
+  truck_action: "new" | "update" | null;
+}
+
+export interface ImportSheet {
+  name: string;
+  used: boolean;
+  status: DriverStatus | null;
+  columns: { header: string; field: string; label: string }[];
+  ignored: string[];
+}
+
+export interface ImportPreview {
+  sheets: ImportSheet[];
+  rows: PreviewRow[];
+}
+
+export interface ImportResult {
+  drivers_added: number;
+  drivers_updated: number;
+  trucks_added: number;
+  trucks_updated: number;
 }

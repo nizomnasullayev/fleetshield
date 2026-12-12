@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select, update
@@ -8,7 +10,7 @@ from ..cdl_scan import CdlReadError, scan_cdl
 from ..cdl_states import STATES
 from ..config import settings
 from ..database import get_db
-from ..models import Document, Driver, User
+from ..models import Document, Driver, Truck, User
 from ..schemas import CdlScanOut, DriverIn, DriverOut
 from ..security import can_edit, get_current_user
 
@@ -53,6 +55,21 @@ def _get_owned(db: Session, user: User, driver_id: int) -> Driver:
     return driver
 
 
+def _checked(db: Session, user: User, data: DriverIn) -> dict:
+    """The driver's fields, after checking the truck and tidying up a termination."""
+    values = data.model_dump()
+    if data.truck_id is not None:
+        truck = db.get(Truck, data.truck_id)
+        if truck is None or truck.company_id != user.company_id:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown truck")
+    if data.status == "terminated":
+        values["truck_id"] = None  # the truck is free for the next driver
+        values["termination_date"] = data.termination_date or date.today()
+    else:
+        values["termination_date"] = None
+    return values
+
+
 @router.get("", response_model=list[DriverOut])
 def list_drivers(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = (
@@ -65,7 +82,7 @@ def list_drivers(user: User = Depends(get_current_user), db: Session = Depends(g
 
 @router.post("", response_model=DriverOut, status_code=status.HTTP_201_CREATED)
 def create_driver(data: DriverIn, user: User = Depends(can_edit), db: Session = Depends(get_db)):
-    driver = Driver(company_id=user.company_id, **data.model_dump())
+    driver = Driver(company_id=user.company_id, **_checked(db, user, data))
     db.add(driver)
     db.flush()
     log_action(db, user, "create", "driver", driver.id, f"Added driver {driver.first_name} {driver.last_name}")
@@ -78,7 +95,7 @@ def update_driver(
     driver_id: int, data: DriverIn, user: User = Depends(can_edit), db: Session = Depends(get_db)
 ):
     driver = _get_owned(db, user, driver_id)
-    for key, value in data.model_dump().items():
+    for key, value in _checked(db, user, data).items():
         setattr(driver, key, value)
     log_action(db, user, "update", "driver", driver.id, f"Updated driver {driver.first_name} {driver.last_name}")
     db.commit()

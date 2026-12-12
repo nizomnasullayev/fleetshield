@@ -4,7 +4,7 @@ from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 
-from app.database import Base, engine as app_engine
+from app.database import engine as app_engine
 from app.migrate import BASELINE, alembic_config, schema_differences, upgrade_database
 
 
@@ -43,7 +43,13 @@ def test_downgrade_and_upgrade_again(tmp_path):
 
 def test_database_from_before_migrations_is_adopted(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path}/old.db")
-    Base.metadata.create_all(engine)  # how the backend made tables before Alembic
+    # The tables as they were when Alembic arrived (the baseline), but without alembic_version:
+    # how the backend made them before, with create_all().
+    cfg = alembic_config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, BASELINE)
+        conn.execute(text("DROP TABLE alembic_version"))
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO companies (name, created_at) VALUES ('Kept Co', '2026-12-01')"))
         # The old startup code added columns to existing tables but not their indexes

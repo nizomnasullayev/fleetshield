@@ -11,8 +11,9 @@ Simple safety & DOT compliance for trucking carriers: drivers, trucks, documents
 |---|---|
 | Accounts | Sign up creates a company and its owner. Sign in uses a JWT token. Each company only sees its own data. |
 | Team | Invite people by email or a link, as **Admin**, **Editor** or **Viewer**. Change roles or remove people any time (see below) |
-| Drivers | CDL number/state/expiry, medical card expiry, hire date, active/inactive status. **Drop a CDL to fill the form** (see below) |
-| Trucks | Unit, VIN, make/model/year, plate, registration, annual inspection, insurance. **Drop a registration or IRP cab card to fill the form** (see below) |
+| Drivers | CDL number/state/expiry, medical card expiry, hire and birth dates, assigned truck, Active / Inactive / Terminated. **Hiring checklist** (signed paperwork, pre-employment drug test, Clearinghouse, MVR) with yearly Clearinghouse and MVR reminders. **Drop a CDL to fill the form** (see below) |
+| Trucks | Unit, VIN, make/model/year, plate, registration, annual inspection, insurance, driver. **State permits** (IFTA decals, NY HUT, KYU, NM, Oregon, CT, CARB, PrePass) with number and expiry. **Drop a registration or IRP cab card to fill the form** (see below) |
+| Import | **Upload the driver & truck spreadsheet you already keep** (Excel or CSV) and check every row before it is saved (see below) |
 | Documents | **Drag & drop** one or many PDF/JPG/PNG files (max 10 MB each) anywhere on the page. Type is detected from the file name. Attach to a driver or truck, optional expiry date |
 | Safety (FMCSA) | Look up any USDOT number: carrier details, MCS-150 date, operating authority and insurance on file, 24 months of roadside inspections, out-of-service rates, violations by BASIC. Inspected VINs are matched to your trucks (see below) |
 | Reminders | **Daily email and Telegram message** about anything expired or expiring: 30/14/7/1 days before (you choose), on the day, then weekly while expired. Each reminder is sent once. Choose who gets them; see what the next reminder will include and the history |
@@ -72,6 +73,16 @@ The backend reads the bot's messages by polling Telegram, so no public URL or we
 - **Joining:** the person opens the link, enters a name and password, and is signed in to your company. One email = one account = one company.
 - **Rules are checked by the backend** (`require_role` in `security.py`); the frontend only hides what a role can't use. A role change applies on the next request. A removed person is signed out right away; the activity log keeps their name.
 - Nobody can change their own role or remove themselves, so a company always keeps its owner.
+
+### Import from Excel / CSV
+
+On the Drivers page, **Import from Excel** reads a spreadsheet with one row per driver and their truck on the same row (like most carriers keep in Google Sheets: File → Download → Microsoft Excel).
+
+- **Columns are found by their headers**, in any order: "Drivers Full Name" or "First name"/"Last name", "Hired date", "CDL Expire date", "Medical Examiner's Certificate", "DOB", "Signed paperwork", "Pre-employment Test", "Clearing House", "MVR", "Unit #", "VIN #", "Plate #", "Cab card expire date", "Annual Inspection", "NY permit", "KYU permit", "IFTA Decals", "Prepass", and so on. The preview shows how each column was read and which ones were left out.
+- **Values as people type them:** dates like 07/25/2026, 5/26/2028 or #06/08/2027; a month and year ("2027-Fevral" → Feb 1, with a note); "Waiting for driver", "Signed", "Negative", "Completed", "Owner" (not needed); permits "Have"/"Not Have", a date, or a number (PrePass). "FRHT"/"VOLVO" in a Model column become the make.
+- **Full names** in one column are split per row: a word ending like a surname (-ov, -ev, -ova, -eva, -enko...) is taken as the last name, so "Sultanov Gayrat" and "Farhod Nabidjanov" both come out right. You can force one order for the whole file, and the ⇄ button swaps a row (the driver form has the same button).
+- **Sheets:** every sheet with driver or truck columns is read. Drivers on a sheet named "Terminated" are imported as terminated (their old trucks are not imported).
+- **Nothing is saved until you click Import.** Each row shows *New* or *Update* and any problems; untick rows to skip them. Drivers are matched by CDL number or name, trucks by unit number or VIN, so importing the same file again updates instead of making copies. An update only changes the cells that have something in them.
 
 ### FMCSA lookup
 
@@ -161,8 +172,9 @@ backend/app/
   vehicle_scan.py  registration / cab card reading
   migrate.py       runs the database migrations at startup
   alerts.py        expiring/expired items (dashboard + reminders)
+  fleet_import.py  reading a driver & truck spreadsheet (Excel/CSV)
   reminders.py, mailer.py, telegram.py   daily reminders by email (SMTP) and Telegram (Bot API)
-  routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa, reminders, team
+  routers/         auth, company, drivers, trucks, documents, dashboard (+ activity), fmcsa, reminders, team, imports
 
 backend/migrations/versions/   database migrations (Alembic), one file per change
 
@@ -170,8 +182,9 @@ frontend/src/
   main.tsx, App.tsx   entry + routes
   router.tsx          tiny router (no library)
   api.ts, auth.tsx    API calls and login state
+  fleet.ts            checklist and permit labels
   styles.css          all styles
-  components/         layout, modal, icons, expiry badge
+  components/         layout, modal, icons, expiry badge, import dialog
   pages/              Landing, AuthPages, Dashboard, Drivers, Trucks, Documents, Safety, Reminders, Team, Activity
 ```
 

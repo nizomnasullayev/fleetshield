@@ -6,21 +6,35 @@ import DropZone, { checkFiles } from "../components/DropZone";
 import Expiry from "../components/Expiry";
 import Modal from "../components/Modal";
 import { SearchIcon, TruckIcon } from "../components/Icons";
-import type { RegistrationScan, Truck } from "../types";
-import { fillInputs, formValues } from "../utils";
+import { PERMIT_LABEL, PERMITS } from "../fleet";
+import type { Driver, Permit, PermitKind, RegistrationScan, Truck } from "../types";
+import { daysLabel, daysUntil, expiryState, fillInputs, formatDate, formValues } from "../utils";
 import { Legend } from "./Drivers";
 
 export default function Trucks() {
   const can = useCan();
   const [trucks, setTrucks] = useState<Truck[] | null>(null);
+  const [drivers, setDrivers] = useState<Driver[]>([]);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Truck | "new" | null>(null);
 
-  const load = () =>
+  const load = () => {
     api<Truck[]>("/trucks")
       .then(setTrucks)
       .catch((e) => setError(e.message));
+    api<Driver[]>("/drivers")
+      .then(setDrivers)
+      .catch((e) => setError(e.message));
+  };
+
+  // Who drives each truck (a team truck can have two drivers).
+  const driversOf = new Map<number, string[]>();
+  for (const d of drivers) {
+    if (d.truck_id && d.status !== "terminated") {
+      driversOf.set(d.truck_id, [...(driversOf.get(d.truck_id) ?? []), `${d.first_name} ${d.last_name}`]);
+    }
+  }
 
   useEffect(() => {
     load();
@@ -28,14 +42,16 @@ export default function Trucks() {
 
   const q = query.toLowerCase();
   const shown = (trucks ?? []).filter((t) =>
-    `${t.unit_number} ${t.vin ?? ""} ${t.make ?? ""} ${t.plate_number ?? ""}`.toLowerCase().includes(q),
+    `${t.unit_number} ${t.vin ?? ""} ${t.make ?? ""} ${t.plate_number ?? ""} ${(driversOf.get(t.id) ?? []).join(" ")}`
+      .toLowerCase()
+      .includes(q),
   );
 
   return (
     <>
       <PageHeader
         title="Trucks"
-        subtitle="Registration, annual inspection and insurance for every unit."
+        subtitle="Registration, annual inspection, insurance and state permits for every unit."
         action={
           can.edit && (
             <button className="btn btn-primary" onClick={() => setEditing("new")}>
@@ -49,7 +65,7 @@ export default function Trucks() {
       <div className="toolbar">
         <label className="search">
           <SearchIcon size={18} />
-          <input placeholder="Search by unit, VIN, make or plate" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input placeholder="Search by unit, VIN, plate or driver" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
         <Legend />
       </div>
@@ -59,26 +75,29 @@ export default function Trucks() {
           <thead>
             <tr>
               <th>Unit</th>
+              <th>Driver</th>
               <th>Truck</th>
               <th>Plate</th>
               <th>Registration</th>
               <th>Annual inspection</th>
               <th>Insurance</th>
-              <th>Status</th>
+              <th>Permits</th>
             </tr>
           </thead>
           <tbody>
             {trucks === null && (
               <tr>
-                <td colSpan={7} className="muted">
+                <td colSpan={8} className="muted">
                   Loading…
                 </td>
               </tr>
             )}
             {trucks && shown.length === 0 && (
               <tr>
-                <td colSpan={7} className="empty-row">
-                  {trucks.length === 0 ? "No trucks yet. Click “Add truck” to add the first one." : "No matches."}
+                <td colSpan={8} className="empty-row">
+                  {trucks.length === 0
+                    ? "No trucks yet. Click “Add truck”, or import your list from the Drivers page."
+                    : "No matches."}
                 </td>
               </tr>
             )}
@@ -86,7 +105,9 @@ export default function Trucks() {
               <tr key={t.id} className="clickable" onClick={() => setEditing(t)}>
                 <td>
                   <strong>#{t.unit_number}</strong>
+                  {t.status !== "active" && <span className="tag name-tag">Inactive</span>}
                 </td>
+                <td>{driversOf.get(t.id)?.join(", ") || <span className="muted">—</span>}</td>
                 <td>{[t.year, t.make, t.model].filter(Boolean).join(" ") || <span className="muted">—</span>}</td>
                 <td>
                   {t.plate_number ? `${t.plate_number}${t.plate_state ? ` (${t.plate_state})` : ""}` : <span className="muted">—</span>}
@@ -101,7 +122,7 @@ export default function Trucks() {
                   <Expiry date={t.insurance_expiry} />
                 </td>
                 <td>
-                  <span className={`tag tag-${t.status}`}>{t.status}</span>
+                  <PermitTags permits={t.permits} />
                 </td>
               </tr>
             ))}
@@ -123,6 +144,24 @@ export default function Trucks() {
   );
 }
 
+/** The permits a truck has. Colored by expiry like the dates; no date = just "has it". */
+function PermitTags({ permits }: { permits: Permit[] }) {
+  if (!permits.length) return <span className="muted">—</span>;
+  return (
+    <div className="permit-tags">
+      {permits.map((p) => {
+        const state = expiryState(p.expiry);
+        const when = p.expiry ? `expires ${formatDate(p.expiry)} (${daysLabel(daysUntil(p.expiry))})` : "no expiry date";
+        return (
+          <span key={p.kind} className={`permit-tag permit-${state}`} title={`${PERMIT_LABEL[p.kind]}: ${when}`}>
+            {PERMIT_LABEL[p.kind]}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 const SOURCE_LABEL: Record<RegistrationScan["source"], string> = {
   barcode: "the VIN barcode and the printed text",
   ocr: "the registration",
@@ -141,6 +180,16 @@ function TruckForm({ truck, onClose, onSaved }: { truck: Truck | null; onClose: 
   const [regFile, setRegFile] = useState<File | null>(null);
   const [keepReg, setKeepReg] = useState(true);
   const [vinCheck, setVinCheck] = useState<boolean | null>(null);
+  const [held, setHeld] = useState<Set<PermitKind>>(new Set(truck?.permits.map((p) => p.kind)));
+  const permit = (kind: PermitKind) => truck?.permits.find((p) => p.kind === kind);
+
+  const toggleHeld = (kind: PermitKind, on: boolean) =>
+    setHeld((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(kind);
+      else next.delete(kind);
+      return next;
+    });
 
   const scanRegistration = async (files: File[]) => {
     const { ok, errors } = checkFiles(files);
@@ -184,13 +233,19 @@ function TruckForm({ truck, onClose, onSaved }: { truck: Truck | null; onClose: 
     const body = formValues(e.currentTarget);
     body.plate_state = body.plate_state.toUpperCase();
     body.vin = body.vin.toUpperCase();
+    const permits = PERMITS.filter((p) => held.has(p.kind)).map((p) => ({
+      kind: p.kind,
+      number: body[`permit_${p.kind}_number`] ?? "",
+      expiry: body[`permit_${p.kind}_expiry`] ?? "",
+    }));
+    for (const key of Object.keys(body)) if (key.startsWith("permit_")) delete body[key];
     setBusy(true);
     setError("");
     let saved: Truck;
     try {
       saved = truck
-        ? await api<Truck>(`/trucks/${truck.id}`, { method: "PUT", body })
-        : await api<Truck>("/trucks", { method: "POST", body });
+        ? await api<Truck>(`/trucks/${truck.id}`, { method: "PUT", body: { ...body, permits } })
+        : await api<Truck>("/trucks", { method: "POST", body: { ...body, permits } });
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -318,6 +373,40 @@ function TruckForm({ truck, onClose, onSaved }: { truck: Truck | null; onClose: 
               <input name="insurance_expiry" type="date" defaultValue={v("insurance_expiry")} />
             </label>
           </div>
+          <fieldset className="form-group">
+            <legend>State permits</legend>
+            <div className="permit-rows">
+              {PERMITS.map((p) => {
+                const on = held.has(p.kind);
+                const current = permit(p.kind);
+                return (
+                  <div key={p.kind} className={`permit-row ${on ? "on" : ""}`}>
+                    <label className="check">
+                      <input type="checkbox" checked={on} onChange={(e) => toggleHeld(p.kind, e.target.checked)} />
+                      {p.label}
+                    </label>
+                    <input
+                      name={`permit_${p.kind}_number`}
+                      placeholder={p.numberLabel ?? "Number"}
+                      defaultValue={current?.number ?? ""}
+                      disabled={!on}
+                      maxLength={60}
+                      aria-label={`${p.label} number`}
+                    />
+                    <input
+                      name={`permit_${p.kind}_expiry`}
+                      type="date"
+                      defaultValue={current?.expiry ?? ""}
+                      disabled={!on}
+                      aria-label={`${p.label} expires`}
+                      title="Expires"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <p className="hint">Tick the permits this truck has. Add the expiry date to get reminders before it runs out.</p>
+          </fieldset>
           <label>
             Status
             <select name="status" defaultValue={truck?.status ?? "active"}>

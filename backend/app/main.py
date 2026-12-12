@@ -9,7 +9,7 @@ from . import cdl_ocr
 from .config import settings
 from .database import engine
 from .migrate import upgrade_database
-from .routers import auth, company, dashboard, documents, drivers, fmcsa, reminders, team, trucks
+from .routers import auth, company, dashboard, documents, drivers, fmcsa, imports, reminders, team, trucks
 from .reminders import start_scheduler, stop_scheduler
 
 log = logging.getLogger("fleetshield")
@@ -53,6 +53,7 @@ app.include_router(company.router)
 app.include_router(fmcsa.router)
 app.include_router(reminders.router)
 app.include_router(team.router)
+app.include_router(imports.router)
 
 
 @app.get("/api/health")

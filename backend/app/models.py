@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone
 
 from sqlalchemy import JSON, BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
 
@@ -76,7 +76,18 @@ class Driver(Base):
     cdl_expiry: Mapped[date | None] = mapped_column(Date)
     medical_card_expiry: Mapped[date | None] = mapped_column(Date)
     hire_date: Mapped[date | None] = mapped_column(Date)
-    status: Mapped[str] = mapped_column(String(20), default="active")
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    truck_id: Mapped[int | None] = mapped_column(ForeignKey("trucks.id", ondelete="SET NULL"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active, inactive, terminated
+    termination_date: Mapped[date | None] = mapped_column(Date)
+    # Hiring checklist. Each: None = not started, "waiting" = waiting for driver, "done", "na" = not needed.
+    paperwork_status: Mapped[str | None] = mapped_column(String(20))
+    drug_test_status: Mapped[str | None] = mapped_column(String(20))  # pre-employment test
+    clearinghouse_status: Mapped[str | None] = mapped_column(String(20))
+    mvr_status: Mapped[str | None] = mapped_column(String(20))
+    # Both are needed again every year: the next one is due a year after these dates.
+    clearinghouse_date: Mapped[date | None] = mapped_column(Date)
+    mvr_date: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -97,6 +108,25 @@ class Truck(Base):
     insurance_expiry: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="active")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    permits: Mapped[list["TruckPermit"]] = relationship(
+        back_populates="truck", cascade="all, delete-orphan", order_by="TruckPermit.kind"
+    )
+
+
+class TruckPermit(Base):
+    """A state permit or account a truck has (IFTA decals, NY HUT, KYU, PrePass...). No row = doesn't have it."""
+
+    __tablename__ = "truck_permits"
+    __table_args__ = (UniqueConstraint("truck_id", "kind"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    truck_id: Mapped[int] = mapped_column(ForeignKey("trucks.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))
+    number: Mapped[str | None] = mapped_column(String(60))  # permit, account or transponder number
+    expiry: Mapped[date | None] = mapped_column(Date)
+
+    truck: Mapped[Truck] = relationship(back_populates="permits")
 
 
 class Document(Base):

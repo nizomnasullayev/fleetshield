@@ -11,6 +11,13 @@ export function formatDate(value: string | null | undefined): string {
   return parseDate(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** "YYYY-MM-DD" one year later (Feb 29 becomes Feb 28), like the server's reminders. */
+export function aYearAfter(value: string): string {
+  const [y, m, d] = value.slice(0, 10).split("-").map(Number);
+  const day = m === 2 && d === 29 ? 28 : d;
+  return `${y + 1}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 export function formatDateTime(value: string): string {
   return new Date(value).toLocaleString(undefined, {
     month: "short",

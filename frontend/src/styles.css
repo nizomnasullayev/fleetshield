@@ -2762,6 +2762,370 @@ fieldset.contents {
   }
 }
 
+/* ---------- Drivers & trucks: tabs, checklist, permits ---------- */
+
+.head-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tabs {
+  display: flex;
+  border: 1px solid var(--line);
+  background: var(--white);
+}
+
+.tab {
+  position: relative;
+  padding: 8px 14px;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.tab:last-child {
+  border-right: 0;
+}
+
+.tab::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  background: var(--green);
+  transform: scaleX(0);
+  transition: transform 0.25s;
+}
+
+.tab:hover {
+  color: var(--green-dark);
+}
+
+.tab:hover::after {
+  transform: scaleX(0.4);
+}
+
+.tab.on {
+  color: var(--green-dark);
+  background: var(--green-light);
+}
+
+.tab.on::after {
+  transform: scaleX(1);
+}
+
+.tab-count {
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.name-tag {
+  margin-left: 8px;
+  vertical-align: 1px;
+}
+
+.tag-terminated {
+  background: var(--danger-light);
+  color: var(--danger);
+}
+
+.tag-inactive {
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.check-cell {
+  display: grid;
+  gap: 3px;
+}
+
+.check-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.check-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
+
+.check-done {
+  color: var(--green-dark);
+  font-weight: 600;
+}
+
+.check-done::before {
+  background: var(--green);
+}
+
+.check-waiting {
+  color: #b86f00;
+  font-weight: 600;
+}
+
+.check-waiting::before {
+  background: var(--warn);
+}
+
+.check-missing {
+  color: var(--muted);
+}
+
+.check-missing::before {
+  border: 2px solid #c3ccd3;
+}
+
+.checklist-row {
+  display: grid;
+  grid-template-columns: 1fr 190px 170px;
+  gap: 10px;
+  align-items: center;
+}
+
+.checklist-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.checklist-date {
+  display: grid;
+  gap: 2px;
+}
+
+.checklist-date small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.permit-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 260px;
+}
+
+.permit-tag {
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--green-light);
+  color: var(--green-dark);
+  border-left: 3px solid var(--green);
+}
+
+.permit-soon {
+  background: var(--warn-light);
+  color: #b86f00;
+  border-left-color: var(--warn);
+}
+
+.permit-expired {
+  background: var(--danger-light);
+  color: var(--danger);
+  border-left-color: var(--danger);
+}
+
+.permit-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.permit-row {
+  display: grid;
+  grid-template-columns: 170px 1fr 160px;
+  gap: 10px;
+  align-items: center;
+}
+
+.form .permit-row .check {
+  margin-top: 0;
+}
+
+.permit-row input:disabled {
+  opacity: 0.45;
+}
+
+.permit-row.on .check {
+  color: var(--green-dark);
+  font-weight: 700;
+}
+
+/* ---------- Import from Excel ---------- */
+
+.modal-wide {
+  max-width: 1000px;
+}
+
+.import {
+  display: grid;
+  gap: 14px;
+  padding-top: 18px;
+}
+
+.import-options label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.import-options select {
+  width: auto;
+}
+
+.import-sheets {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.import-sheets p {
+  margin: 0;
+}
+
+.import-sheet {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--green);
+  padding: 8px 12px;
+}
+
+.import-sheet summary {
+  cursor: pointer;
+}
+
+.import-columns {
+  columns: 2;
+  margin: 10px 0 6px;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.import-table {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+
+.import-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.import-table .tag {
+  margin-left: 6px;
+}
+
+.import-off td {
+  opacity: 0.5;
+}
+
+.import-issues {
+  font-size: 12px;
+  color: #b86f00;
+  min-width: 220px;
+}
+
+.row-check {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+
+.import-done {
+  display: grid;
+  gap: 6px;
+  padding: 18px 0 6px;
+}
+
+.import-done p {
+  margin: 0;
+}
+
+/* Swap first and last name */
+.form-row.name-row {
+  grid-template-columns: 1fr 40px 1fr;
+  align-items: end;
+}
+
+.swap-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  overflow: hidden;
+  isolation: isolate; /* keeps the hover fill behind the symbol */
+  transition: color 0.2s, border-color 0.2s;
+}
+
+.swap-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--green-light);
+  transform: scaleY(0);
+  transform-origin: bottom;
+  transition: transform 0.25s;
+  z-index: -1;
+}
+
+.swap-btn:hover {
+  color: var(--green-dark);
+  border-color: var(--green);
+}
+
+.swap-btn:hover::before {
+  transform: scaleY(1);
+}
+
+.swap-btn.swap-small {
+  display: inline-grid;
+  width: 24px;
+  height: 22px;
+  margin-left: 8px;
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.import-options {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 900px) {
   .about {
     grid-template-columns: 1fr;
@@ -2857,6 +3221,11 @@ fieldset.contents {
 }
 
 @media (max-width: 600px) {
+  .checklist-row,
+  .permit-row {
+    grid-template-columns: 1fr;
+  }
+
   .services,
   .footer-inner,
   .form-row,

@@ -27,10 +27,20 @@ interface Props {
   busy?: boolean;
   compact?: boolean;
   icon?: ReactNode;
+  accept?: string; // file picker filter; default: PDF and images
 }
 
 /** A box you can drop files on, or click to choose files. */
-export default function DropZone({ onFiles, multiple = false, title, hint, busy = false, compact = false, icon }: Props) {
+export default function DropZone({
+  onFiles,
+  multiple = false,
+  title,
+  hint,
+  busy = false,
+  compact = false,
+  icon,
+  accept = ACCEPT_ATTR,
+}: Props) {
   const [over, setOver] = useState(false);
   const depth = useRef(0); // dragenter/leave fire for child elements too
   const input = useRef<HTMLInputElement>(null);
@@ -75,7 +85,7 @@ export default function DropZone({ onFiles, multiple = false, title, hint, busy 
         ref={input}
         type="file"
         className="visually-hidden"
-        accept={ACCEPT_ATTR}
+        accept={accept}
         multiple={multiple}
         disabled={busy}
         onChange={(e) => {

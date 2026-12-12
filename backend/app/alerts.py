@@ -3,10 +3,10 @@
 from datetime import date, timedelta
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from .models import Document, Driver, Truck
-from .schemas import Alert
+from .schemas import PERMIT_LABELS, Alert
 
 DOC_LABELS = {
     "cdl": "CDL",
@@ -21,6 +21,16 @@ DOC_LABELS = {
     "lease": "Lease",
     "other": "Document",
 }
+
+
+def a_year_after(day: date | None) -> date | None:
+    """The same date next year (Feb 29 becomes Feb 28)."""
+    if day is None:
+        return None
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:
+        return day.replace(year=day.year + 1, day=28)
 
 
 def _alert(kind, entity_id, name, item, due: date | None, today: date, horizon: date) -> Alert | None:
@@ -50,13 +60,22 @@ def collect_alerts(db: Session, company_id: int, within_days: int, today: date |
         name = f"{d.first_name} {d.last_name}"
         alerts.append(_alert("driver", d.id, name, "CDL", d.cdl_expiry, today, horizon))
         alerts.append(_alert("driver", d.id, name, "Medical card", d.medical_card_expiry, today, horizon))
+        # FMCSA wants both done at least once a year.
+        alerts.append(_alert("driver", d.id, name, "Clearinghouse query", a_year_after(d.clearinghouse_date), today, horizon))
+        alerts.append(_alert("driver", d.id, name, "Annual MVR", a_year_after(d.mvr_date), today, horizon))
 
-    trucks = db.scalars(select(Truck).where(Truck.company_id == company_id, Truck.status == "active")).all()
+    trucks = db.scalars(
+        select(Truck)
+        .where(Truck.company_id == company_id, Truck.status == "active")
+        .options(selectinload(Truck.permits))
+    ).all()
     for t in trucks:
         name = f"Truck #{t.unit_number}"
         alerts.append(_alert("truck", t.id, name, "Registration", t.registration_expiry, today, horizon))
         alerts.append(_alert("truck", t.id, name, "Annual inspection", t.annual_inspection_due, today, horizon))
         alerts.append(_alert("truck", t.id, name, "Insurance", t.insurance_expiry, today, horizon))
+        for p in t.permits:
+            alerts.append(_alert("truck", t.id, name, PERMIT_LABELS.get(p.kind, p.kind), p.expiry, today, horizon))
 
     docs = db.scalars(
         select(Document).where(Document.company_id == company_id, Document.expiry_date.is_not(None))
